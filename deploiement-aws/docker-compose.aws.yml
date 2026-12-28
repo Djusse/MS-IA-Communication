@@ -1,0 +1,58 @@
+# Complète docker-compose.yml pour un serveur AWS EC2 (HTTPS, journaux limités,
+# fichiers conservés entre deux mises à jour). Lancé par installer.sh.
+name: ms-ia-communication
+
+x-journaux: &journaux
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    logging: *journaux
+
+  backend:
+    # Les clés sont relues à chaque démarrage : celles saisies dans l'écran
+    # « Services et clés » sont écrites dans cles.env et survivent aux redémarrages.
+    command: ["python", "-m", "dotenv", "-f", "/.env", "run", "--", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      API_URL: ${PUBLIC_API_URL}
+      INSCRIPTION_EMAILS: ${INSCRIPTION_EMAILS:-}
+    volumes:
+      - ${DOSSIER_SERVEUR}/cles.env:/.env
+      - backend_media_public:/app/media
+      - backend_uploads:/app/uploads
+    logging: *journaux
+
+  frontend:
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
+    logging: *journaux
+
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+    environment:
+      DOMAINE: ${DOMAINE:?}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploiement-aws/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - camerflow
+    logging: *journaux
+
+volumes:
+  backend_media_public:
+  backend_uploads:
+  caddy_data:
+  caddy_config:

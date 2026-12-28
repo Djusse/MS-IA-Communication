@@ -1,0 +1,4 @@
+# Les scripts Linux doivent garder des fins de ligne Linux, même modifiés sous Windows.
+*.sh text eol=lf
+Caddyfile text eol=lf
+*.env.example text eol=lf

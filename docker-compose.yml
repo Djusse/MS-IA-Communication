@@ -1,0 +1,105 @@
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in docker.env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-camerflowvideo}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in docker.env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in docker.env}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    networks:
+      - camerflow
+
+  backend:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_NAME: ${MYSQL_DATABASE:-camerflowvideo}
+      DB_USER: ${MYSQL_USER}
+      DB_PASS: ${MYSQL_PASSWORD}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in docker.env}
+      OAUTH_ENCRYPTION_KEY: ${OAUTH_ENCRYPTION_KEY:?Set OAUTH_ENCRYPTION_KEY in docker.env}
+      OAUTH_REDIRECT_URI: ${OAUTH_REDIRECT_URI:-http://localhost:8080/auth/callback}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Africa/Douala}
+      PIPELINE_MAX_CONCURRENCY: ${PIPELINE_MAX_CONCURRENCY:-1}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-mistral}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:?Set R2 MINIO_ENDPOINT in docker.env}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?Set R2 MINIO_ACCESS_KEY in docker.env}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?Set R2 MINIO_SECRET_KEY in docker.env}
+      MINIO_BUCKET: ${MINIO_BUCKET:?Set R2 MINIO_BUCKET in docker.env}
+      MINIO_SECURE: ${MINIO_SECURE:-true}
+      MINIO_REGION: ${MINIO_REGION:-auto}
+      MINIO_EXTERNAL_ENDPOINT: ${MINIO_EXTERNAL_ENDPOINT:?Set R2 MINIO_EXTERNAL_ENDPOINT in docker.env}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-}
+      MINIO_PUBLIC_READ: ${MINIO_PUBLIC_READ:-false}
+      MINIO_PUBLIC_URL_STYLE: ${MINIO_PUBLIC_URL_STYLE:-auto}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+      CAMERFLOW_PUBLIC_URL: ${CAMERFLOW_PUBLIC_URL:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
+      LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-}
+      TIKTOK_CLIENT_ID: ${TIKTOK_CLIENT_ID:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      DID_API_KEY: ${DID_API_KEY:-}
+      ZERNIO_API_KEY: ${ZERNIO_API_KEY:-}
+      ZERNIO_BASE_URL: ${ZERNIO_BASE_URL:-https://api.zernio.com/v2}
+      ZERNIO_TIMEOUT_SECONDS: ${ZERNIO_TIMEOUT_SECONDS:-30}
+      ZERNIO_WEBHOOK_SECRET: ${ZERNIO_WEBHOOK_SECRET:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+    volumes:
+      - backend_media:/app/app/media
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+    networks:
+      - camerflow
+
+  frontend:
+    build:
+      context: ./Frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    networks:
+      - camerflow
+
+networks:
+  camerflow:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  backend_media:

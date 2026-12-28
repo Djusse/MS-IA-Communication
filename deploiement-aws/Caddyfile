@@ -1,0 +1,10 @@
+# Caddy obtient et renouvelle seul le certificat HTTPS du domaine,
+# et redirige http:// vers https://.
+{$DOMAINE} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+	}
+	reverse_proxy frontend:80
+}
