@@ -10,6 +10,8 @@ x-journaux: &journaux
 
 services:
   db:
+    # Statistiques internes de MySQL inutiles ici : les couper libère de la mémoire.
+    command: ["--performance-schema=OFF"]
     logging: *journaux
 
   backend:

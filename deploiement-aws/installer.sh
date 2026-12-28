@@ -51,7 +51,7 @@ etape "1/7 Vérification de l'instance"
 
 memoire_mo=$(awk '/^MemTotal/ {print int($2/1024)}' /proc/meminfo)
 libre_go=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
-[ "$memoire_mo" -ge 3500 ] || erreur "Mémoire insuffisante (${memoire_mo} Mo). Il faut au moins 4 Go, 8 Go conseillés."
+[ "$memoire_mo" -ge 1800 ] || erreur "Mémoire insuffisante (${memoire_mo} Mo). Il faut au moins 2 Go (t3.small)."
 [ -d "$APP" ] || [ "$libre_go" -ge 12 ] || erreur "Il reste ${libre_go} Go sur le disque. Prévoyez un disque de 30 Go."
 ok "Ubuntu $VERSION_ID, ${memoire_mo} Mo de mémoire, ${libre_go} Go libres"
 
@@ -65,6 +65,7 @@ if [ -z "$(swapon --noheadings --show 2>/dev/null)" ] && [ ! -f /swapfile ]; the
         ok "4 Go de mémoire d'échange ajoutés"
     else
         rm -f /swapfile
+        [ "$memoire_mo" -ge 3500 ] || erreur "La mémoire d'échange est indispensable sur un serveur de ${memoire_mo} Mo, et sa création a échoué."
         alerte "Mémoire d'échange non ajoutée, l'installation continue"
     fi
 fi
@@ -266,7 +267,7 @@ while port_ferme 80 || port_ferme 443; do
 done
 
 # ---------------------------------------------------------------- Démarrage
-etape "6/7 Construction et démarrage (5 à 15 minutes la première fois)"
+etape "6/7 Construction et démarrage (5 à 20 minutes la première fois)"
 if [ -n "$(ms-ia ps -q --status running db 2>/dev/null)" ]; then
     copie=$SAUVEGARDES/base-$(date +%Y%m%d-%H%M%S).sql.gz
     # shellcheck disable=SC2016
@@ -276,7 +277,9 @@ if [ -n "$(ms-ia ps -q --status running db 2>/dev/null)" ]; then
     # Seules les 7 dernières sauvegardes sont gardées.
     find "$SAUVEGARDES" -name 'base-*.sql.gz' | sort -r | tail -n +8 | xargs -r rm -f
 fi
-ms-ia build --pull
+# L'un après l'autre : un serveur de 2 Go n'a pas la mémoire pour les deux à la fois.
+ms-ia build --pull backend
+ms-ia build --pull frontend
 if ! ms-ia up -d --remove-orphans; then
     ms-ia ps -a || true
     ms-ia logs --tail 40 backend db || true

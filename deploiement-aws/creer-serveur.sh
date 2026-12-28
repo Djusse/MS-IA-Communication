@@ -6,6 +6,8 @@
 #   bash creer-serveur.sh                  créer le serveur, puis installer ou mettre à jour
 #   bash creer-serveur.sh --reconfigurer   changer de domaine, de dépôt ou d'e-mails autorisés
 #   bash creer-serveur.sh --connexion      ouvrir seulement le terminal du serveur
+#   bash creer-serveur.sh --taille         changer la puissance du serveur sans perdre de données
+#   bash creer-serveur.sh --arreter        éteindre le serveur pour économiser les crédits
 #   bash creer-serveur.sh --supprimer      supprimer le serveur, ses données et l'adresse IP
 #
 # Relancer le script ne crée pas de second serveur : il retrouve le premier par son nom.
@@ -16,7 +18,8 @@ NOM=ms-ia-communication
 SOURCE=https://raw.githubusercontent.com/Djusse/MS-IA-Communication/main/deploiement-aws/installer.sh
 CLE=$HOME/.ssh/$NOM
 DOSSIER=$(cd "$(dirname "$0")" && pwd)
-TYPES="m7i-flex.large t3.large"   # 8 Go de mémoire ; le premier disponible est pris
+# Types proposés : nom, mémoire, coût mensuel à Paris en continu (disque et IP compris, décembre 2026).
+TYPES="t3.small:2:24 c7i-flex.large:4:80 m7i-flex.large:8:88"
 DISQUE=30
 export AWS_PAGER=""
 
@@ -35,6 +38,8 @@ case "${1:-}" in
     "") ;;
     --reconfigurer) OPTION=--reconfigurer ;;
     --connexion) ACTION=connexion ;;
+    --taille) ACTION=taille ;;
+    --arreter) ACTION=arreter ;;
     --supprimer) ACTION=supprimer ;;
     *) erreur "Option inconnue : $1" ;;
 esac
@@ -61,6 +66,23 @@ reserver_ip() {
         --tag-specifications "$(etiquettes elastic-ip)" --query '[AllocationId,PublicIp]')"
     [ -n "${ip:-}" ] || erreur "AWS n'a pas attribué d'adresse IP fixe : lisez le message ci-dessus."
 }
+choisir_type() { # menu limité aux types que la région et l'offre gratuite acceptent -> type
+    local gratuits candidat nom memoire cout i=0 noms=()
+    gratuits=" $(ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true \
+        --query 'InstanceTypes[].InstanceType' | tr '[:space:]' ' ') "
+    printf 'Puissance du serveur (coût estimé à Paris, allumé en continu) :\n'
+    for candidat in $TYPES; do
+        IFS=: read -r nom memoire cout <<<"$candidat"
+        [[ "$gratuits" == *" $nom "* ]] || continue
+        i=$((i + 1)); noms+=("$nom")
+        printf '  %s) %-15s %s Go de mémoire, environ %s dollars par mois\n' "$i" "$nom" "$memoire" "$cout"
+    done
+    [ "$i" -gt 0 ] || erreur "Aucun type de l'offre gratuite ne convient dans la région $REGION. Choisissez une autre région."
+    read -r -p "Votre choix [1] : " reponse || true
+    reponse=${reponse:-1}
+    [[ "$reponse" =~ ^[1-9]$ && "$reponse" -le "$i" ]] || erreur "Choix invalide : tapez un numéro entre 1 et $i."
+    type=${noms[reponse - 1]}
+}
 chercher_instance
 chercher_ip
 
@@ -84,6 +106,30 @@ if [ "$ACTION" = supprimer ]; then
 fi
 [ "$ACTION" = installer ] || [ -n "$instance" ] || erreur "Aucun serveur $NOM dans la région $REGION."
 
+if [ "$ACTION" = arreter ]; then
+    ec2 stop-instances --instance-ids "$instance" >/dev/null
+    ec2 wait instance-stopped --instance-ids "$instance"
+    ok "Serveur éteint, données conservées. Seuls le disque et l'adresse IP restent facturés."
+    printf 'Rien n'"'"'est publié tant qu'"'"'il est éteint. Pour le rallumer : bash %s --connexion\n' "$0"
+    exit 0
+fi
+if [ "$ACTION" = taille ]; then
+    choisir_type
+    actuel=$(ec2 describe-instances --instance-ids "$instance" --query 'Reservations[0].Instances[0].InstanceType')
+    [ "$type" != "$actuel" ] || erreur "Le serveur est déjà en $type."
+    printf 'Passage de %s à %s : le site sera coupé quelques minutes.\n' "$actuel" "$type"
+    ec2 stop-instances --instance-ids "$instance" >/dev/null
+    ec2 wait instance-stopped --instance-ids "$instance"
+    if ! ec2 modify-instance-attribute --instance-id "$instance" --instance-type "Value=$type"; then
+        ec2 start-instances --instance-ids "$instance" >/dev/null
+        erreur "AWS a refusé ce type. Le serveur redémarre en $actuel."
+    fi
+    ec2 start-instances --instance-ids "$instance" >/dev/null || erreur "AWS n'a pas pu démarrer le serveur en $type. Relancez --taille et choisissez-en un autre."
+    ec2 wait instance-running --instance-ids "$instance"
+    ok "Serveur en $type. Le site revient dans une à deux minutes."
+    exit 0
+fi
+
 # Clé de connexion propre à ce CloudShell.
 mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
 [ -f "$CLE" ] || ssh-keygen -q -t ed25519 -N "" -C "$NOM" -f "$CLE"
@@ -91,16 +137,12 @@ mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
 # ---------------------------------------------------------------- Création
 if [ -z "$instance" ]; then
     etape "Création du serveur"
-    type=""; zones=""
-    for candidat in $TYPES; do
-        zones=$(ec2 describe-instance-type-offerings --location-type availability-zone \
-            --filters "Name=instance-type,Values=$candidat" --query 'InstanceTypeOfferings[].Location')
-        if ! vide "$zones"; then type=$candidat; break; fi
-    done
-    [ -n "$type" ] || erreur "Aucun des types $TYPES n'existe dans la région $REGION. Choisissez une autre région."
+    choisir_type
+    zones=$(ec2 describe-instance-type-offerings --location-type availability-zone \
+        --filters "Name=instance-type,Values=$type" --query 'InstanceTypeOfferings[].Location')
 
     printf 'Compte AWS : %s\nRégion     : %s\n\nSeront créés :\n' "$compte" "$REGION"
-    printf '  - une instance %s (Ubuntu 24.04, 8 Go de mémoire, disque de %s Go)\n' "$type" "$DISQUE"
+    printf '  - une instance %s (Ubuntu 24.04, disque de %s Go)\n' "$type" "$DISQUE"
     printf '  - une adresse IP fixe et un pare-feu ouvert pour ssh, http et https\n\n'
     printf 'AWS facture ces éléments tant qu'"'"'ils existent (tarifs : https://calculator.aws).\n'
     printf 'Si vous avez déjà créé le serveur dans une autre région, répondez non et changez de région.\n'
