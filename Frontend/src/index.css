@@ -67,11 +67,6 @@
 }
 
 @layer utilities {
-    /* Lecture simulée des vidéos de l'écran de connexion. */
-    .auth-progress {
-        animation: auth-progress 14s linear infinite;
-    }
-
     .animate-fadeIn {
         animation: fadeIn 0.18s ease-out;
     }
@@ -91,16 +86,6 @@
     .no-scrollbar {
         -ms-overflow-style: none;
         scrollbar-width: none;
-    }
-}
-
-@keyframes auth-progress {
-    from {
-        transform: scaleX(0);
-    }
-
-    to {
-        transform: scaleX(1);
     }
 }
 

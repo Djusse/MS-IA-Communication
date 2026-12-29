@@ -21,8 +21,8 @@ const Login = () => {
 
     return (
         <AuthContainer
-            title="Bon retour parmi nous"
-            description="Connectez-vous pour retrouver vos projets et vos vidéos."
+            title="Bienvenue"
+            description="Connectez-vous à MS IA-communication."
             footer={(
                 <>
                     Pas encore de compte ?{' '}
