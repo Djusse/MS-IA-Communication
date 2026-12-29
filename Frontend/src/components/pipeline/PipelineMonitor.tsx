@@ -11,7 +11,7 @@ import { Notice } from '../ui/Notice';
 import { PlatformIcon, platformLabel } from '../ui/PlatformIcon';
 import { StatusPill } from '../ui/StatusPill';
 import { useToast } from '../ui/toastContext';
-import { isFinal, isPlayable, productionProgress, rowStatus } from './rowStatus';
+import { isFinal, isPlayable, isWaitingForDate, productionProgress, rowStatus } from './rowStatus';
 import { useBatchRows } from './useBatchRows';
 import VideoPlayer from './VideoPlayer';
 
@@ -44,7 +44,7 @@ const MonitorRow = ({ row, batchId, onPlay, onRetried }: { row: PipelineRowStatu
     const [open, setOpen] = useState(false);
     const [retrying, setRetrying] = useState(false);
     const [log, setLog] = useState<RowLog | null | undefined>(null);
-    const { label, tone } = rowStatus(row.status);
+    const { label, tone } = rowStatus(row.status, row.current_step);
     const isVideo = row.type_publication === 'video';
 
     const toggleDetails = async () => {
@@ -89,7 +89,7 @@ const MonitorRow = ({ row, batchId, onPlay, onRetried }: { row: PipelineRowStatu
                 </div>
                 <StatusPill tone={tone}>{label}</StatusPill>
                 <div className="flex items-center gap-1">
-                    {isVideo && isPlayable(row.status) && (
+                    {isVideo && (isPlayable(row.status) || row.video_url) && (
                         <Button size="sm" variant="secondary" onClick={onPlay}><Play className="h-4 w-4" aria-hidden="true" /> Voir</Button>
                     )}
                     {isVideo && row.status === 'READY' && row.project_id && (
@@ -112,6 +112,16 @@ const MonitorRow = ({ row, batchId, onPlay, onRetried }: { row: PipelineRowStatu
                     <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${productionProgress(row.status)}%` }} />
                 </div>
             )}
+            {row.account_missing && (
+                <Notice
+                    tone="warning"
+                    className="mt-3"
+                    action={<Link to="/social" className="font-semibold underline underline-offset-2">Connecter un compte</Link>}
+                >
+                    Aucun compte {platformLabel(row.plateforme_cible)} n’est connecté. Sans connexion à l’heure prévue, l’envoi sera simulé et le contenu conservé.
+                </Notice>
+            )}
+            {row.status === 'READY' && row.error_message && <Notice tone="warning" className="mt-3">{row.error_message}</Notice>}
             {row.status === 'FAILED' && (
                 <Notice
                     tone="danger"
@@ -143,18 +153,19 @@ const PipelineMonitor = ({ batchId }: { batchId: string }) => {
     const [playing, setPlaying] = useState<PipelineRowStatus | null>(null);
 
     const summary = useMemo(() => {
-        const count = (test: (status: string) => boolean) => rows?.filter(({ status }) => test(status)).length ?? 0;
+        const count = (test: (status: string, step: string | null) => boolean) => rows?.filter(({ status, current_step: step }) => test(status, step)).length ?? 0;
         const agree = (total: number, word: string) => (total > 1 ? `${word}s` : word);
         const parts: Array<[number, string]> = [
             [count((status) => !isFinal(status) && status !== 'SCHEDULED'), 'en cours'],
-            [count((status) => status === 'SCHEDULED'), 'planifié'],
+            [count((status, step) => status === 'SCHEDULED' && !isWaitingForDate(status, step)), 'à fabriquer'],
+            [count(isWaitingForDate), 'en attente d’envoi'],
             [count((status) => status === 'READY'), 'prêt'],
             [count((status) => status === 'PUBLISHED'), 'publié'],
             [count((status) => status === 'FAILED'), 'en échec'],
         ];
         return parts
             .filter(([total]) => total > 0)
-            .map(([total, word]) => `${total} ${word.startsWith('en ') ? word : agree(total, word)}`)
+            .map(([total, word]) => `${total} ${word.includes(' ') ? word : agree(total, word)}`)
             .join(', ');
     }, [rows]);
 

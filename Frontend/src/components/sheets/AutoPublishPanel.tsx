@@ -58,7 +58,7 @@ const AutoPublishPanel = ({ spreadsheetId, rangeName }: { spreadsheetId: string;
             <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="max-w-xl">
                     <h2 className="flex items-center gap-3 font-semibold text-gray-900">Automatisation {isActive && <StatusPill tone="success">Active</StatusPill>}</h2>
-                    <p className="mt-1 text-sm leading-relaxed text-gray-500">Les nouvelles lignes sont traitées à la date indiquée dans la feuille, sans relecture et même si vous êtes absent.</p>
+                    <p className="mt-1 text-sm leading-relaxed text-gray-500">Les nouvelles lignes sont fabriquées dès leur ajout, puis publiées à la date indiquée dans la feuille, sans relecture et même si vous êtes absent.</p>
                 </div>
                 {isActive
                     ? <Button variant="outline" onClick={() => void save(false)} loading={saving}>Arrêter</Button>

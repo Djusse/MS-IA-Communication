@@ -23,7 +23,7 @@ import json
 import logging
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_
@@ -264,11 +264,26 @@ def normalize_generated_script(script_content: str, title: str = "Vidéo") -> tu
     return " ".join(scene["narration"] for scene in scenes), scenes
 
 
+# Étapes d'une ligne SCHEDULED : contenu à fabriquer, ou prêt et en attente de sa date.
+STEP_TO_PRODUCE = "scheduled"
+STEP_READY = PipelineRow.STEP_READY
+# Une vidéo qui fait tomber le serveur ne doit pas être reprise sans fin.
+MAX_RESUMES = 2
+
+# Un montage occupe à lui seul une bonne part de la mémoire du serveur : la limite
+# vaut pour tous les lots réunis, pas seulement à l'intérieur de chacun.
+_render_slots = asyncio.Semaphore(max(1, settings.PIPELINE_MAX_CONCURRENCY))
+
+
 def fail_interrupted_rows(db: "Session") -> int:
     """Au démarrage, libère les lignes qu'un arrêt du serveur a laissées en cours.
 
-    Sans cela, l'écran attendrait indéfiniment une production qui n'existe plus.
+    Une fabrication dont la date de publication n'est pas passée reprend toute seule ;
+    les autres sont signalées en échec, sans quoi l'écran attendrait indéfiniment.
     Une publication en cours est laissée telle quelle : elle a pu partir.
+
+    Returns:
+        Nombre de lignes signalées en échec.
     """
     from app.models.project import Project, WorkflowStatus
 
@@ -276,7 +291,19 @@ def fail_interrupted_rows(db: "Session") -> int:
         PipelineStatus.PENDING, PipelineStatus.ROUTING, PipelineStatus.GENERATING,
         PipelineStatus.TTS, PipelineStatus.SRT, PipelineStatus.COMPOSING,
     ])).all()
+    failed = 0
     for row in rows:
+        resumes = (row.log_data or {}).get("resumes", 0)
+        if (
+            row.current_step != "review_generation"
+            and is_future_publication(row.date_publication)
+            and resumes < MAX_RESUMES
+        ):
+            row.status = PipelineStatus.SCHEDULED
+            row.current_step = STEP_TO_PRODUCE
+            row.log_data = {**(row.log_data or {}), "resumes": resumes + 1}
+            continue
+        failed += 1
         row.status = PipelineStatus.FAILED
         if row.current_step != "review_generation":
             row.current_step = "failed"
@@ -286,7 +313,14 @@ def fail_interrupted_rows(db: "Session") -> int:
         if project and project.status == WorkflowStatus.VIDEO_GENERATING:
             project.status = WorkflowStatus.FAILED
     db.commit()
-    return len(rows)
+    return failed
+
+
+def _was_sent(publication_log: dict) -> bool:
+    """Le contenu est-il parti, maintenant ou lors d'un envoi fait à la main avant sa date ?"""
+    return bool(publication_log.get("external_call")) or publication_log.get("status") in {
+        "published", "processing",
+    }
 
 
 def utc_now() -> datetime:
@@ -599,6 +633,8 @@ class PipelineOrchestrator:
         # Ne pas bloquer la requête HTTP pendant la génération vidéo/publication.
         if any(row.status == PipelineStatus.PENDING for row in rows):
             asyncio.create_task(self._run_confirmed_batch(batch_id))
+        if any(row.status == PipelineStatus.SCHEDULED for row in rows):
+            self.start_planned_production()
 
     async def retry_row(self, row_id: str, user_id: str, db: "Session") -> PipelineRow:
         """Relance la production d'une ligne en échec, sans refaire tout le lot."""
@@ -978,6 +1014,8 @@ class PipelineOrchestrator:
                 async_db.close()
 
         asyncio.create_task(_process_all())
+        if scheduled_count:
+            self.start_planned_production()
 
         # 5 — Retour immédiat du batch_id
         return batch_id
@@ -1038,87 +1076,139 @@ class PipelineOrchestrator:
                 row_id, status, step, exc
             )
 
+    _planned_production: Optional[asyncio.Task] = None
+
+    @classmethod
+    def start_planned_production(cls) -> None:
+        """Fabrique en arrière-plan les contenus planifiés, sans attendre leur date.
+
+        Appelé à chaque import et par le scheduler, qui rattrape ainsi les lignes
+        laissées par un redémarrage. Une seule fabrication tourne à la fois.
+        """
+        running = PipelineOrchestrator._planned_production
+        if running is None or running.done():
+            PipelineOrchestrator._planned_production = asyncio.create_task(cls._produce_in_background())
+
+    @classmethod
+    async def _produce_in_background(cls) -> None:
+        from app.core.db import SessionLocal
+
+        db = SessionLocal()
+        try:
+            await cls().produce_planned_rows(db)
+        except Exception:  # noqa: BLE001
+            logger.exception("Fabrication des contenus planifiés interrompue")
+        finally:
+            db.close()
+
+    async def produce_planned_rows(self, db: "Session") -> int:
+        """Fabrique une à une les lignes planifiées, la plus proche de sa date d'abord.
+
+        Chaque contenu terminé attend ensuite sa date ; si elle est passée entre-temps,
+        il est publié aussitôt.
+        """
+        produced = 0
+        while True:
+            # Relu à chaque tour : un import plus urgent a pu arriver entre-temps.
+            row = (
+                db.query(PipelineRow)
+                .filter(
+                    PipelineRow.status == PipelineStatus.SCHEDULED,
+                    or_(PipelineRow.current_step.is_(None), PipelineRow.current_step != STEP_READY),
+                )
+                .order_by(PipelineRow.date_publication, PipelineRow.row_number)
+                .first()
+            )
+            if row is None:
+                return produced
+            await self._resume_planned_row(row, db)
+            produced += 1
+
     async def process_due_scheduled_rows(self, db: "Session") -> int:
         """
-        Traite les PipelineRow en statut SCHEDULED dont ``date_publication`` est échue.
+        Publie les contenus déjà fabriqués dont ``date_publication`` est échue.
 
-        Appelé périodiquement par le scheduler APScheduler.
+        Appelé périodiquement par le scheduler APScheduler. Les contenus encore à
+        fabriquer relèvent de ``produce_planned_rows`` : un montage de plusieurs
+        minutes ne doit pas retarder une vidéo prête.
 
         Returns:
             Nombre de lignes traitées.
         """
-        from app.services.excel_importer import deserialize_excel_row
+        from app.services.scheduler_service import MAX_PUBLICATION_DELAY
 
-        now = app_now()
         due_rows: list[PipelineRow] = (
             db.query(PipelineRow)
             .filter(
                 PipelineRow.status == PipelineStatus.SCHEDULED,
-                PipelineRow.date_publication <= now,
+                PipelineRow.current_step == STEP_READY,
+                PipelineRow.date_publication <= app_now(),
             )
             .order_by(PipelineRow.date_publication)
             .all()
         )
+        for row in due_rows:
+            if app_now() - row.date_publication > MAX_PUBLICATION_DELAY:
+                # Serveur resté éteint : rien ne part par surprise des jours plus tard.
+                row.status, row.current_step = PipelineStatus.PUBLISHED, "simulated"
+                row.error_message = (
+                    "L’heure prévue est dépassée depuis plus d’un jour. "
+                    "Rien n’a été envoyé, le contenu est conservé."
+                )
+                db.commit()
+                self._finalize_batch(db, row.batch_id, row.batch.total_rows)
+                continue
+            await self._resume_planned_row(row, db)
+        return len(due_rows)
 
-        if not due_rows:
-            return 0
+    async def _resume_planned_row(self, pipeline_row: PipelineRow, db: "Session") -> None:
+        """Reprend une ligne planifiée là où elle en est : fabrication ou publication."""
+        from app.services.excel_importer import deserialize_excel_row
 
-        semaphore = asyncio.Semaphore(1)
-        processed = 0
-
-        for pipeline_row in due_rows:
+        row_id, batch_id = pipeline_row.id, pipeline_row.batch_id
+        try:
             if not pipeline_row.excel_snapshot:
-                logger.error(
-                    "process_due_scheduled_rows : excel_snapshot absent — row_id=%s",
-                    pipeline_row.id,
-                )
-                self._update_status(
-                    db,
-                    pipeline_row.id,
-                    PipelineStatus.FAILED,
-                    "failed",
-                    "Données Excel manquantes pour la ligne planifiée.",
-                )
-                continue
-
-            try:
-                excel_row = deserialize_excel_row(pipeline_row.excel_snapshot)
-            except Exception as exc:  # noqa: BLE001
-                logger.exception(
-                    "process_due_scheduled_rows : désérialisation échouée — row_id=%s",
-                    pipeline_row.id,
-                )
-                self._update_status(
-                    db,
-                    pipeline_row.id,
-                    PipelineStatus.FAILED,
-                    "failed",
-                    f"Données Excel invalides : {exc}",
-                )
-                continue
-
-            self._update_status(db, pipeline_row.id, PipelineStatus.PENDING, "pending")
-            logger.info(
-                "process_due_scheduled_rows : démarrage — row_id=%s id_video=%r",
-                pipeline_row.id,
-                excel_row.id_video,
-            )
-
+                raise ValueError("Données Excel manquantes pour la ligne planifiée.")
+            excel_row = deserialize_excel_row(pipeline_row.excel_snapshot)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Ligne planifiée illisible — row_id=%s", row_id)
+            # Écrit sans intermédiaire : un échec d'écriture doit arrêter la boucle appelante.
+            pipeline_row.status = PipelineStatus.FAILED
+            pipeline_row.current_step = "failed"
+            pipeline_row.error_message = f"Données Excel invalides : {exc}"
+            db.commit()
+        else:
+            pipeline_row.status = PipelineStatus.PENDING
+            pipeline_row.current_step = "pending"
+            db.commit()
+            logger.info("Reprise d'une ligne planifiée — row_id=%s id_video=%r", row_id, excel_row.id_video)
             await self._process_row(
-                row=excel_row,
-                batch_id=pipeline_row.batch_id,
-                db=db,
-                semaphore=semaphore,
+                row=excel_row, batch_id=batch_id, db=db, semaphore=asyncio.Semaphore(1),
             )
-            processed += 1
 
-            batch = db.query(PipelineBatch).filter(
-                PipelineBatch.id == pipeline_row.batch_id
-            ).first()
-            if batch is not None:
-                self._finalize_batch(db, pipeline_row.batch_id, batch.total_rows)
+        batch = db.query(PipelineBatch).filter(PipelineBatch.id == batch_id).first()
+        if batch is not None:
+            self._finalize_batch(db, batch_id, batch.total_rows)
 
-        return processed
+    def _hold_until_publication(self, db: "Session", row_id: str, batch_id: str) -> bool:
+        """Met un contenu fabriqué en attente de sa date. ``False`` s'il part maintenant.
+
+        Une simulation n'envoie rien : elle n'a aucune date à attendre.
+        """
+        from app.services.pipeline_publication_service import PipelinePublicationService
+
+        row = db.query(PipelineRow).filter(PipelineRow.id == row_id).first()
+        batch = db.query(PipelineBatch).filter(PipelineBatch.id == batch_id).first()
+        if (
+            row is None
+            or batch is None
+            or batch.publication_mode != PipelinePublicationService.REAL_MODE
+            or not is_future_publication(row.date_publication)
+        ):
+            return False
+        self._update_status(db, row_id, PipelineStatus.SCHEDULED, STEP_READY)
+        logger.info("Contenu prêt, publication prévue le %s — row_id=%s", row.date_publication, row_id)
+        return True
 
     # ------------------------------------------------------------------
     # Stubs — implémentés dans les tâches 10.2 et 10.3
@@ -1383,6 +1473,18 @@ class PipelineOrchestrator:
             # première étape du journal était réellement enregistrée.
             pipeline_row.log_data = {**previous, "steps": steps}
             db.commit()
+
+        async def _publish() -> None:
+            await self._publish_video_row(
+                excel_row=excel_row, row_id=row_id, batch_id=batch_id, db=db,
+                log_step=_log_step, sync_project_status=_sync_project_status,
+            )
+
+        # Vidéo fabriquée à l'avance, ou dont seul l'envoi a échoué : rien à refaire.
+        if pipeline_row and pipeline_row.video_url and pipeline_row.project_id:
+            if not self._hold_until_publication(db, row_id, batch_id):
+                await _publish()
+            return
 
         # ------------------------------------------------------------------
         # Étape 1 — ROUTING
@@ -1861,13 +1963,14 @@ class PipelineOrchestrator:
         # VideoComposer réalise du téléchargement, du rendu MoviePy/FFmpeg et
         # un upload de manière synchrone.  L'exécuter directement ici bloquerait
         # le thread asyncio et donc les autres requêtes HTTP/SSE.
-        video_url: str = await asyncio.to_thread(
-            self._video_composer.compose,
-            params=composition_params,
-            batch_id=batch_id,
-            row_id=row_id,
-            storage_service=self._storage_service,
-        )
+        async with _render_slots:
+            video_url: str = await asyncio.to_thread(
+                self._video_composer.compose,
+                params=composition_params,
+                batch_id=batch_id,
+                row_id=row_id,
+                storage_service=self._storage_service,
+            )
         _log_step("COMPOSING", {
             "status": "ok",
             "video_url": video_url,
@@ -1890,16 +1993,32 @@ class PipelineOrchestrator:
         # Sync projet → VIDEO_READY (vidéo prête, pas encore publiée)
         _sync_project_status(WorkflowStatus.VIDEO_READY)
 
-        # ------------------------------------------------------------------
-        # Étape 6 — PUBLISHING
-        # ------------------------------------------------------------------
+        if not self._hold_until_publication(db, row_id, batch_id):
+            await _publish()
+
+    async def _publish_video_row(
+        self,
+        *,
+        excel_row: "ExcelRowV2",
+        row_id: str,
+        batch_id: str,
+        db: "Session",
+        log_step: Callable[[str, dict], None],
+        sync_project_status: Callable[["WorkflowStatus"], None],
+    ) -> None:
+        """Étape 6 — PUBLISHING : envoie la vidéo déjà fabriquée de la ligne."""
+        from app.models.project import WorkflowStatus
+
         self._update_status(db, row_id, PipelineStatus.PUBLISHING, "publishing")
         logger.info(
-            "_run_video_pipeline : PUBLISHING — batch_id=%s row_id=%s plateforme=%r",
+            "_publish_video_row : PUBLISHING — batch_id=%s row_id=%s plateforme=%r",
             batch_id, row_id, excel_row.plateforme_cible,
         )
 
         pipeline_row = db.query(PipelineRow).filter(PipelineRow.id == row_id).first()
+        if pipeline_row is None or not pipeline_row.video_url:
+            raise ValueError("Vidéo introuvable pour la publication")
+        video_url = pipeline_row.video_url
         batch = db.query(PipelineBatch).filter(PipelineBatch.id == batch_id).first()
         platform_key = self._pipeline_publication_service.normalize_platform(
             excel_row.plateforme_cible
@@ -1920,7 +2039,7 @@ class PipelineOrchestrator:
             publish_result = await asyncio.to_thread(
                 self._social_publisher.publish,
                 video_url=video_url,
-                content=legende,
+                content=pipeline_row.caption or "",
                 platform=platform_map[platform_key],
             )
             published_url = publish_result.get("external_id") or video_url
@@ -1953,18 +2072,20 @@ class PipelineOrchestrator:
                 "platform": result.provider,
                 "mode": result.mode,
                 "external_call": result.external_call,
+                "notice": result.notice,
                 "external_id": result.post_id,
             }
 
-        _log_step("PUBLISHING", publication_log)
+        log_step("PUBLISHING", publication_log)
 
+        sent = _was_sent(publication_log)
         # Zernio peut accepter la demande sans que la plateforme ait encore terminé
         # la publication. Dans ce cas, conserver l'état de traitement au lieu
         # de déclarer prématurément la ligne et le projet comme publiés.
         provider_status = str(publication_log.get("status") or "").lower()
         is_processing = (
             platform_key in {"tiktok", "linkedin"}
-            and publication_log.get("external_call")
+            and sent
             and provider_status == "processing"
         )
 
@@ -1976,12 +2097,12 @@ class PipelineOrchestrator:
             pipeline_row.current_step = (
                 "processing"
                 if is_processing
-                else "published" if publication_log.get("external_call") else "simulated"
+                else "published" if sent else "simulated"
             )
-            pipeline_row.video_url = video_url
+            pipeline_row.error_message = publication_log.get("notice")
             pipeline_row.published_url = (
                 published_url
-                if publication_log.get("external_call") and not is_processing
+                if sent and not is_processing
                 else None
             )
             pipeline_row.updated_at = datetime.utcnow()
@@ -1990,13 +2111,13 @@ class PipelineOrchestrator:
         # Le projet ne passe à PUBLISHED qu'après confirmation finale du
         # provider. Une réponse Zernio ``processing`` reste VIDEO_READY, tout
         # comme une simulation, qui n'envoie rien.
-        if is_processing or not publication_log.get("external_call"):
-            _sync_project_status(WorkflowStatus.VIDEO_READY)
+        if is_processing or not sent:
+            sync_project_status(WorkflowStatus.VIDEO_READY)
         else:
-            _sync_project_status(WorkflowStatus.PUBLISHED)
+            sync_project_status(WorkflowStatus.PUBLISHED)
 
         logger.info(
-            "_run_video_pipeline : PUBLISHED — batch_id=%s row_id=%s "
+            "_publish_video_row : PUBLISHED — batch_id=%s row_id=%s "
             "plateforme=%r external_id=%r mode=%s",
             batch_id,
             row_id,
@@ -2148,6 +2269,10 @@ class PipelineOrchestrator:
                 len(message_linkedin),
             )
 
+        if self._hold_until_publication(db, row_id, batch_id):
+            _sync_project_status(WorkflowStatus.SCRIPT_VALIDATED)
+            return
+
         # ------------------------------------------------------------------
         # Étape 3 — PUBLISHING
         # ------------------------------------------------------------------
@@ -2200,12 +2325,14 @@ class PipelineOrchestrator:
                 "platform": "LinkedIn",
                 "mode": result.mode,
                 "external_call": result.external_call,
+                "notice": result.notice,
                 "external_id": external_id,
             }
 
         published_url: str = provider_post_url or linkedin_public_url(external_id)
+        sent = _was_sent(publication_log)
         is_processing = (
-            publication_log.get("external_call")
+            sent
             and str(publication_log.get("status") or "").lower() == "processing"
         )
         _log_step("PUBLISHING", {
@@ -2222,17 +2349,18 @@ class PipelineOrchestrator:
             pipeline_row.current_step = (
                 "processing"
                 if is_processing
-                else "published" if publication_log.get("external_call") else "simulated"
+                else "published" if sent else "simulated"
             )
+            pipeline_row.error_message = publication_log.get("notice")
             pipeline_row.published_url = (
                 published_url
-                if publication_log.get("external_call") and not is_processing
+                if sent and not is_processing
                 else None
             )
             pipeline_row.updated_at = datetime.utcnow()
             db.commit()
 
-        if not publication_log.get("external_call"):
+        if not sent:
             _sync_project_status(WorkflowStatus.SCRIPT_VALIDATED)
         elif not is_processing:
             _sync_project_status(WorkflowStatus.PUBLISHED)

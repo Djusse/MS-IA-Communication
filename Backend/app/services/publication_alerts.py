@@ -12,6 +12,7 @@ from app.models.project import Project
 from app.models.social_oauth import SocialPost
 from app.models.video_version import VideoVersion
 from app.services.pipeline_orchestrator import app_now
+from app.services.video_validation import TEST_VIDEO_NOTICE
 
 # Au-delà, les envois échoués sont effacés de l'historique.
 RECENT = timedelta(days=7)
@@ -49,6 +50,8 @@ def _row_problem(row: PipelineRow, now: datetime, local_now: datetime) -> Option
         return "failed", row.error_message or "La production s'est arrêtée."
     if row.status == PipelineStatus.SCHEDULED and row.date_publication < local_now - LATE_AFTER:
         return "late", "L'heure prévue est passée et le contenu n'est pas encore parti."
+    if row.display_status == "READY" and row.error_message and row.error_message != TEST_VIDEO_NOTICE:
+        return "late", row.error_message
     if row.status in _WORKING and row.updated_at < now - STUCK_AFTER:
         return "late", "Ce contenu n'avance plus depuis plus d'une heure."
     return None

@@ -138,6 +138,7 @@ class RowStatusItem(BaseModel):
     message_linkedin: Optional[str] = None  # Contenu du message LinkedIn publié
     caption: Optional[str] = None  # Légende générée (réutilisable pour publier)
     hashtags: Optional[str] = None  # Hashtags validés extraits de la légende
+    account_missing: bool = False  # Publication prévue, mais aucun compte relié au réseau
 
     class Config:
         from_attributes = True
@@ -484,7 +485,15 @@ def get_pipeline_status(
         .all()
     )
 
+    from app.services.pipeline_publication_service import account_connected
     from app.services.publication_draft import split_caption
+
+    # Annoncé avant la date, tant qu'il est encore temps de relier le compte.
+    planned = {
+        row.plateforme_cible for row in rows
+        if row.status == PipelineStatus.SCHEDULED and batch.publication_mode == "REAL_ALLOWED"
+    }
+    missing = {name for name in planned if not account_connected(db, batch.user_id, name)}
 
     items: List[RowStatusItem] = []
     for row in rows:
@@ -510,6 +519,7 @@ def get_pipeline_status(
                 ),
                 caption=raw_caption or None,
                 hashtags=hashtags or None,
+                account_missing=row.status == PipelineStatus.SCHEDULED and row.plateforme_cible in missing,
             )
         )
 
@@ -659,8 +669,7 @@ async def stream_pipeline_status(
 
             # Vérifier si le pipeline est terminé
             is_complete = all(
-                (row.status.value if hasattr(row.status, "value") else str(row.status))
-                in {"PUBLISHED", "FAILED", "SCHEDULED", "READY"}
+                row.is_waiting_for_date or row.status in {PipelineStatus.PUBLISHED, PipelineStatus.FAILED}
                 for row in rows
             )
 

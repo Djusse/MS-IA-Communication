@@ -33,7 +33,10 @@ from app.services.storage_service import storage_service
 @pytest.fixture(autouse=True)
 def _sending_enabled():
     """Ces tests portent sur l'envoi lui-même ; le réglage est couvert par test_sending_switch."""
-    with patch("app.services.pipeline_publication_service.sending_enabled", return_value=True):
+    with (
+        patch("app.services.pipeline_publication_service.sending_enabled", return_value=True),
+        patch("app.services.pipeline_publication_service.account_connected", return_value=True),
+    ):
         yield
 
 

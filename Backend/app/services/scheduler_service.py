@@ -544,9 +544,10 @@ async def _cleanup_old_failed_posts() -> None:
 
 
 async def _process_scheduled_pipeline_rows() -> None:
-    """Traite les lignes Pipeline V2 dont la date_publication est échue."""
+    """Fabrique à l'avance les lignes planifiées et publie celles dont l'heure est venue."""
     from app.services.pipeline_orchestrator import PipelineOrchestrator
 
+    PipelineOrchestrator.start_planned_production()
     db = SessionLocal()
     try:
         orchestrator = PipelineOrchestrator()

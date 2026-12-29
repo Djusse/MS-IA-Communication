@@ -176,8 +176,8 @@ def test_process_due_scheduled_rows_skips_future_date(db, monkeypatch):
     assert row.status == PipelineStatus.SCHEDULED
 
 
-def test_process_due_scheduled_rows_runs_when_due(db, monkeypatch):
-    """Une ligne SCHEDULED échue doit exécuter le pipeline complet."""
+def test_overdue_row_without_content_is_produced_then_published(db, monkeypatch):
+    """Une ligne échue mais jamais fabriquée passe par le pipeline complet."""
     batch_id = str(uuid.uuid4())
     user_id = str(uuid.uuid4())
     past = app_now() - timedelta(minutes=5)
@@ -226,8 +226,8 @@ def test_process_due_scheduled_rows_runs_when_due(db, monkeypatch):
         storage_service=MagicMock(),
     )
 
-    count = asyncio.run(orchestrator.process_due_scheduled_rows(db))
-    assert count == 1
+    assert asyncio.run(orchestrator.process_due_scheduled_rows(db)) == 0
+    assert asyncio.run(orchestrator.produce_planned_rows(db)) == 1
 
     db.expire_all()
     row = db.query(PipelineRow).filter(PipelineRow.id == pipeline_row.id).first()

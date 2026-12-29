@@ -158,7 +158,7 @@ const BatchReviewPanel = ({ batchId, onConfirmed }: { batchId: string; onConfirm
             <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h2 className="text-lg font-semibold text-gray-900">Relisez les textes</h2>
-                    <p className="text-sm text-gray-500">{review.validated} validé{review.validated > 1 ? 's' : ''} sur {review.total}. La fabrication démarre quand tout est validé.</p>
+                    <p className="text-sm text-gray-500">{review.validated} validé{review.validated > 1 ? 's' : ''} sur {review.total}. La fabrication démarre dès que tout est validé, sans attendre la date de publication.</p>
                 </div>
                 <Button onClick={() => void handleConfirm()} disabled={!allReviewed} loading={confirming} loadingText="Lancement…">Lancer la fabrication</Button>
             </div>

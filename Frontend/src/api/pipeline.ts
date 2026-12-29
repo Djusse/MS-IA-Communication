@@ -39,6 +39,8 @@ export interface PipelineRowStatus {
   published_url: string | null;
   date_publication: string | null;
   message_linkedin: string | null;
+  /** Publication prévue, mais aucun compte n'est relié à ce réseau. */
+  account_missing?: boolean;
 }
 
 /**

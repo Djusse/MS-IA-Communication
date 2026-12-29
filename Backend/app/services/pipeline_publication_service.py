@@ -49,6 +49,26 @@ def sending_enabled(db: Session, user_id: str) -> bool:
     return mode == PipelinePublicationService.REAL_MODE
 
 
+def account_connected(db: Session, user_id: str, platform: str) -> bool:
+    """Un compte prêt à publier est-il relié à ce réseau ?"""
+    platform = (platform or "").strip().lower()
+    model = {"tiktok": ZernioTikTokConnection, "linkedin": ZernioLinkedInConnection}.get(platform)
+    if model is None:
+        return oauth_manager.get_publishable_connection(str(user_id), platform, db=db) is not None
+    connection = (
+        db.query(model)
+        .filter(model.user_id == str(user_id), model.connection_status == "CONNECTED")
+        .order_by(model.updated_at.desc())
+        .first()
+    )
+    if connection is None or not connection.account_id:
+        return False
+    return platform != "linkedin" or bool(connection.organization_urn)
+
+
+PLATFORM_LABELS = {"tiktok": "TikTok", "linkedin": "LinkedIn", "youtube": "YouTube", "facebook": "Facebook"}
+
+
 @dataclass(frozen=True)
 class PipelinePublicationResult:
     """Résultat normalisé d'une publication Pipeline V2."""
@@ -60,6 +80,8 @@ class PipelinePublicationResult:
     post_id: Optional[str] = None
     post_url: Optional[str] = None
     social_post: Optional[SocialPost] = None
+    #: Pourquoi un envoi réel demandé a été remplacé par une simulation.
+    notice: Optional[str] = None
 
 
 class PipelinePublicationService:
@@ -164,12 +186,25 @@ class PipelinePublicationService:
         )
 
     @classmethod
-    def _effective_mode(cls, value: Optional[str], pipeline_row: PipelineRow, db: Session) -> str:
-        """Mode du lot, ramené à la simulation si l'envoi a été désactivé depuis."""
+    def _effective_mode(
+        cls, value: Optional[str], pipeline_row: PipelineRow, db: Session
+    ) -> tuple[str, Optional[str]]:
+        """Mode du lot et, si l'envoi réel est impossible, la raison de la simulation."""
         mode = cls.normalize_mode(value)
-        if mode == cls.REAL_MODE and not sending_enabled(db, pipeline_row.user_id):
-            return cls.SIMULATION_MODE
-        return mode
+        if mode != cls.REAL_MODE:
+            return mode, None
+        if not sending_enabled(db, pipeline_row.user_id):
+            return cls.SIMULATION_MODE, (
+                "L’envoi était désactivé dans Paramètres au moment de publier. "
+                "Rien n’a été envoyé, le contenu est conservé."
+            )
+        platform = cls.normalize_platform(pipeline_row.plateforme_cible)
+        if not account_connected(db, pipeline_row.user_id, platform):
+            return cls.SIMULATION_MODE, (
+                f"Aucun compte {PLATFORM_LABELS[platform]} n’était connecté au moment de publier. "
+                "Rien n’a été envoyé, le contenu est conservé."
+            )
+        return mode, None
 
     async def publish_pipeline_row(
         self,
@@ -183,14 +218,14 @@ class PipelinePublicationService:
         """Publie une ligne, sans jamais contourner les garde-fous de sécurité."""
         platform = self.normalize_platform(pipeline_row.plateforme_cible)
         provider = self._provider_name(platform)
-        mode = self._effective_mode(publication_mode, pipeline_row, db)
+        mode, notice = self._effective_mode(publication_mode, pipeline_row, db)
 
         if not video_version or not video_version.video_url:
             raise ValueError("La vidéo générée est indisponible pour la publication")
 
         # Un brouillon ne part jamais, même dans un lot autorisé à publier.
         if mode == self.REAL_MODE and is_test_video(video_version.video_url, storage_service):
-            mode = self.SIMULATION_MODE
+            mode, notice = self.SIMULATION_MODE, TEST_VIDEO_NOTICE
 
         if mode == self.REAL_MODE and not real_publication_confirmed:
             raise ValueError(
@@ -228,6 +263,7 @@ class PipelinePublicationService:
                 post_id=existing.post_id,
                 post_url=existing.post_url,
                 social_post=existing,
+                notice=notice if existing.status == "simulated" else None,
             )
 
         post_data: dict[str, Any] = {
@@ -254,6 +290,7 @@ class PipelinePublicationService:
                     post_id=post.post_id,
                     post_url=post.post_url,
                     social_post=post,
+                    notice=notice,
                 )
 
             posts = await social_simulation_service.simulate(
@@ -272,6 +309,7 @@ class PipelinePublicationService:
                 post_id=post.post_id,
                 post_url=post.post_url,
                 social_post=post,
+                notice=notice,
             )
 
         if platform == "tiktok":
@@ -331,7 +369,7 @@ class PipelinePublicationService:
         journal de la ligne Pipeline. Les garde-fous sont identiques à ceux des
         vidéos — aucun appel externe hors ``REAL_ALLOWED`` confirmé.
         """
-        mode = self._effective_mode(publication_mode, pipeline_row, db)
+        mode, notice = self._effective_mode(publication_mode, pipeline_row, db)
         text = (message or "").strip()
         if not text:
             raise ValueError("Le message LinkedIn à publier est vide")
@@ -345,6 +383,7 @@ class PipelinePublicationService:
                 status="simulated",
                 post_id=f"simulation-linkedin-zernio-{pipeline_row.id}",
                 post_url=None,
+                notice=notice,
             )
 
         if not real_publication_confirmed:

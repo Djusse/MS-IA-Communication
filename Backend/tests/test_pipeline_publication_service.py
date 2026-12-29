@@ -12,7 +12,10 @@ from app.services.pipeline_publication_service import PipelinePublicationService
 @pytest.fixture(autouse=True)
 def _sending_enabled():
     """Ces tests portent sur l'envoi lui-même ; le réglage est couvert par test_sending_switch."""
-    with patch("app.services.pipeline_publication_service.sending_enabled", return_value=True):
+    with (
+        patch("app.services.pipeline_publication_service.sending_enabled", return_value=True),
+        patch("app.services.pipeline_publication_service.account_connected", return_value=True),
+    ):
         yield
 
 
@@ -667,18 +670,18 @@ def test_message_linkedin_reel_confirme_publie_un_post_texte():
     asyncio.run(run_test())
 
 
-def test_message_linkedin_sans_compte_connecte_est_refuse():
+def test_message_linkedin_sans_compte_connecte_est_simule():
     async def run_test():
-        service = PipelinePublicationService()
-
-        with pytest.raises(ValueError, match="Aucune page LinkedIn entreprise Zernio"):
-            await service.publish_linkedin_message(
+        with patch("app.services.pipeline_publication_service.account_connected", return_value=False):
+            result = await PipelinePublicationService().publish_linkedin_message(
                 pipeline_row=make_row(platform="linkedin"),
                 message="Message LinkedIn de test",
                 db=FakeDb(existing=None),
                 publication_mode="REAL_ALLOWED",
                 real_publication_confirmed=True,
             )
+        assert (result.status, result.external_call) == ("simulated", False)
+        assert "Aucun compte LinkedIn" in result.notice
 
     asyncio.run(run_test())
 

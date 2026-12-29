@@ -183,7 +183,7 @@ def _pipeline_monitor_item(
         project_name=project_name,
         project_type=project_type,
         version=1,
-        status=_pipeline_monitor_status(row.status),
+        status="READY" if row.is_waiting_for_date else _pipeline_monitor_status(row.status),
         content_type="message_linkedin" if is_message else "video",
         publication_type=row.type_publication,
         platform=row.plateforme_cible,
@@ -249,6 +249,14 @@ def _video_snapshot(db: Session, user_id: str) -> list[dict]:
     # différents mais pointent vers le même fichier.
     legacy_job_ids = {item.job_id for item in legacy_items if item.job_id}
     legacy_video_urls = {item.video_url for item in legacy_items if item.video_url}
+    # La vidéo d'un lot est aussi une version du projet : elle garde l'annonce de son envoi prévu.
+    planned_urls = {
+        item.video_url for item in pipeline_items
+        if item.video_url and item.publication_status == "SCHEDULED"
+    }
+    for item in legacy_items:
+        if item.video_url in planned_urls and item.publication_status == "NOT_PUBLISHED":
+            item.publication_status = "SCHEDULED"
     pipeline_items = [
         item for item in pipeline_items
         if item.job_id not in legacy_job_ids

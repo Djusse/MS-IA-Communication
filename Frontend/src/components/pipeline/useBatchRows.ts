@@ -2,10 +2,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getPipelineStatus, type PipelineRowStatus } from '../../api/pipeline';
 import { errorMessage } from '../../utils/errors';
-import { isFinal } from './rowStatus';
+import { isFinal, isWaitingForDate } from './rowStatus';
 
 const ACTIVE_DELAY = 2000;
-/** Une ligne planifiée peut attendre des jours : on vérifie sans insister. */
+/** Un contenu prêt peut attendre sa date des jours : on vérifie sans insister. */
 const IDLE_DELAY = 30000;
 
 interface BatchState {
@@ -30,7 +30,7 @@ export const useBatchRows = (batchId: string | null) => {
                 if (stopped) return;
                 setState({ batchId, rows, error: null });
                 if (rows.every(({ status }) => isFinal(status))) delay = null;
-                else if (rows.every(({ status }) => isFinal(status) || status === 'SCHEDULED')) delay = IDLE_DELAY;
+                else if (rows.every(({ status, current_step: step }) => isFinal(status) || isWaitingForDate(status, step))) delay = IDLE_DELAY;
             } catch (error) {
                 if (stopped) return;
                 delay = ACTIVE_DELAY * 4;

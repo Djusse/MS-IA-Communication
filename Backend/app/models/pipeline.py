@@ -21,7 +21,7 @@ class PipelineStatus(str, enum.Enum):
     REVIEW_PENDING = "REVIEW_PENDING"  # Contenu généré, lecture/validation utilisateur requise
     REVIEWED   = "REVIEWED"   # Contenu lu et validé par l'utilisateur
     PENDING    = "PENDING"     # En attente de traitement
-    SCHEDULED  = "SCHEDULED"   # Planifiée pour une date future (date_publication)
+    SCHEDULED  = "SCHEDULED"   # Planifiée : à fabriquer, puis prête et en attente de date_publication
     ROUTING    = "ROUTING"     # Sélection et injection du template prompt
     GENERATING = "GENERATING"  # Génération du texte via LLM
     TTS        = "TTS"         # Synthèse vocale edge-tts
@@ -96,6 +96,13 @@ class PipelineRow(Base):
     user = relationship("User", foreign_keys=[user_id])
     reviewer = relationship("User", foreign_keys=[reviewed_by])
     batch = relationship("PipelineBatch", back_populates="rows")
+
+    # Étape d'une ligne SCHEDULED dont le contenu est fabriqué et n'attend que sa date.
+    STEP_READY = "ready"
+
+    @property
+    def is_waiting_for_date(self) -> bool:
+        return self.status == PipelineStatus.SCHEDULED and self.current_step == self.STEP_READY
 
     @property
     def display_status(self) -> str:
