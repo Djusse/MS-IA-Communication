@@ -17,6 +17,7 @@ import { Notice } from '../components/ui/Notice';
 import { platformLabel } from '../components/ui/PlatformIcon';
 import { TestQualityNotice } from '../components/ui/TestQualityNotice';
 import { useToast } from '../components/ui/toastContext';
+import VideoPlayback from '../components/VideoPlayback';
 import { canNavigateTo, useProjectState } from '../hooks/useProjectState';
 import { downloadUrl } from '../utils/download';
 import { errorMessage } from '../utils/errors';
@@ -62,7 +63,7 @@ const ProjectVideo = () => {
     const [launching, setLaunching] = useState(false);
     const [confirmRemake, setConfirmRemake] = useState(false);
     const [downloading, setDownloading] = useState(false);
-    const [playbackFailed, setPlaybackFailed] = useState(false);
+    const [videoMissing, setVideoMissing] = useState(false);
 
     const { rows, error: trackingError } = useBatchRows(batchId);
     const row = rows?.find(({ type_publication: type }) => type === 'video');
@@ -96,7 +97,7 @@ const ProjectVideo = () => {
             const id = await launchVideo(project, searchParams.get('versionId') ?? state.scriptVersionId);
             localStorage.setItem(storageKey, id);
             setBatchId(id);
-            setPlaybackFailed(false);
+            setVideoMissing(false);
             setConfirmRemake(false);
         } catch (error) {
             notify(errorMessage(error, 'La fabrication n’a pas pu démarrer.'), 'error');
@@ -148,11 +149,7 @@ const ProjectVideo = () => {
             ) : videoUrl ? (
                 <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
                     <div className="flex justify-center rounded-xl bg-ink p-4 sm:p-6">
-                        {playbackFailed ? (
-                            <p className="py-24 text-center text-sm text-gray-300">Le fichier vidéo est introuvable. Vous pouvez refaire la vidéo.</p>
-                        ) : (
-                            <video key={videoUrl} src={videoUrl} controls playsInline className="max-h-[68vh] max-w-full rounded-lg bg-black" onError={() => setPlaybackFailed(true)} />
-                        )}
+                        <VideoPlayback key={videoUrl} src={videoUrl} className="max-h-[68vh]" onMissing={setVideoMissing} />
                     </div>
                     <div className="panel p-5">
                         <h2 className="font-semibold text-gray-900">Vidéo prête</h2>
@@ -161,7 +158,7 @@ const ProjectVideo = () => {
                             <div className="flex justify-between gap-4"><dt className="text-gray-500">Format</dt><dd className="font-medium text-gray-900">{format.ratio}</dd></div>
                         </dl>
                         <div className="mt-6 space-y-2">
-                            <Button variant="outline" fullWidth onClick={() => void handleDownload()} loading={downloading} disabled={playbackFailed}>
+                            <Button variant="outline" fullWidth onClick={() => void handleDownload()} loading={downloading} disabled={videoMissing}>
                                 <Download className="h-4 w-4" aria-hidden="true" /> Télécharger
                             </Button>
                             <Button variant="ghost" fullWidth onClick={() => setConfirmRemake(true)}>

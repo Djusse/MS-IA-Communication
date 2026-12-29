@@ -1,13 +1,15 @@
 /** Champ mot de passe avec bouton afficher / masquer. */
 import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, type LucideIcon } from 'lucide-react';
 
 interface PasswordFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
     label: string;
     hint?: ReactNode;
+    /** Affiche une icône à gauche et agrandit le champ (écrans de connexion). */
+    icon?: LucideIcon;
 }
 
-export const PasswordField = ({ label, hint, id, className = '', ...props }: PasswordFieldProps) => {
+export const PasswordField = ({ label, hint, icon: Icon, id, className = '', ...props }: PasswordFieldProps) => {
     const generatedId = useId();
     const fieldId = id ?? generatedId;
     const [visible, setVisible] = useState(false);
@@ -15,7 +17,8 @@ export const PasswordField = ({ label, hint, id, className = '', ...props }: Pas
         <div>
             <label htmlFor={fieldId} className="field-label">{label}</label>
             <div className="relative">
-                <input id={fieldId} type={visible ? 'text' : 'password'} className={`field pr-11 ${className}`} {...props} />
+                {Icon && <Icon className="pointer-events-none absolute left-3.5 top-1/2 h-[1.1rem] w-[1.1rem] -translate-y-1/2 text-gray-400" aria-hidden="true" />}
+                <input id={fieldId} type={visible ? 'text' : 'password'} className={`field pr-11 ${Icon ? 'min-h-12 pl-11 text-base' : ''} ${className}`} {...props} />
                 <button
                     type="button"
                     onClick={() => setVisible(!visible)}

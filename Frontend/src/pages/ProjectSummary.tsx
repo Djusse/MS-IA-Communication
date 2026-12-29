@@ -10,6 +10,7 @@ import { getLegacyVideoStreamProxyUrl } from '../api/videos';
 import Button from '../components/Button';
 import PostList from '../components/project/Publication/components/PostList';
 import { postStatus } from '../components/project/Publication/utils/postStatus';
+import VideoPlayback from '../components/VideoPlayback';
 import type { Scene } from '../components/project/ScriptEditor/SceneCard';
 import { Notice } from '../components/ui/Notice';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -108,9 +109,9 @@ const ProjectSummary = () => {
                     ) : (
                         <>
                             <div className="flex justify-center rounded-xl bg-ink p-4 sm:p-6">
-                                {videoUrl && !videoMissing
-                                    ? <video src={videoUrl} controls playsInline className="max-h-[60vh] max-w-full rounded-lg bg-black" onError={() => setVideoMissing(true)} />
-                                    : <p className="py-20 text-center text-sm text-gray-300">{videoUrl ? 'Le fichier vidéo est introuvable.' : 'Aucune vidéo pour ce projet.'}</p>}
+                                {videoUrl
+                                    ? <VideoPlayback key={videoUrl} src={videoUrl} className="max-h-[60vh]" onMissing={setVideoMissing} />
+                                    : <p className="py-20 text-center text-sm text-gray-300">Aucune vidéo pour ce projet.</p>}
                             </div>
                             {scenes.length > 0 && (
                                 <section className="panel p-5 sm:p-6">

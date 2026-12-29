@@ -99,7 +99,8 @@ def get_external_services():
         client_secret_present=bool(settings.YOUTUBE_CLIENT_SECRET),
         additional_config={
             "description": "Intégration OAuth pour le partage sur YouTube.",
-            "oauth_required": True
+            "oauth_required": True,
+            "redirect_uri": settings.OAUTH_REDIRECT_URI,
         }
     ))
 
@@ -113,7 +114,8 @@ def get_external_services():
         client_secret_present=bool(settings.LINKEDIN_CLIENT_SECRET),
         additional_config={
             "description": "Publication de posts professionnels sur les pages LinkedIn.",
-            "oauth_required": True
+            "oauth_required": True,
+            "redirect_uri": settings.OAUTH_REDIRECT_URI,
         }
     ))
 
@@ -127,7 +129,8 @@ def get_external_services():
         client_secret_present=bool(settings.TIKTOK_CLIENT_SECRET),
         additional_config={
             "description": "Partage de vidéos courtes sur TikTok.",
-            "oauth_required": True
+            "oauth_required": True,
+            "redirect_uri": settings.OAUTH_REDIRECT_URI,
         }
     ))
 
@@ -141,7 +144,8 @@ def get_external_services():
         client_secret_present=bool(settings.FACEBOOK_APP_SECRET),
         additional_config={
             "description": "Publication de vidéos sur les Pages Facebook via OAuth.",
-            "oauth_required": True
+            "oauth_required": True,
+            "redirect_uri": settings.OAUTH_REDIRECT_URI,
         }
     ))
 

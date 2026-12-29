@@ -7,9 +7,11 @@ import os
 import uuid
 import logging
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response, status
+from PIL import Image
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -17,7 +19,7 @@ from app.core.db import get_db
 from app.api.deps import get_current_user
 from app.models.user import User
 from app.models.company_branding import CompanyBranding
-from app.core.branding_defaults import DEFAULT_BRANDING
+from app.core.branding_defaults import BACKGROUND_ASSETS_DIR, DEFAULT_BACKGROUND_FILES, DEFAULT_BRANDING
 from app.schemas.branding import (
     BrandingCreate,
     BrandingPreview,
@@ -34,7 +36,8 @@ from app.core.minio_client import (
     minio_client,
 )
 from app.services.branding_seed import ensure_default_branding, is_system_asset
-from app.services.video_composer import compose_preview
+from app.services.storage_service import storage_service
+from app.services.video_composer import VideoComposer, compose_preview
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -284,6 +287,44 @@ def preview_branding(
     output = io.BytesIO()
     image.save(output, format="JPEG", quality=88)
     return Response(output.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@lru_cache(maxsize=64)
+def _background_thumbnail(url: str, system_file: Optional[str]) -> bytes:
+    """Réduit un fond de plusieurs mégaoctets à une vignette de quelques dizaines de Ko."""
+    if system_file:
+        image = Image.open(os.path.join(BACKGROUND_ASSETS_DIR, system_file))
+    else:
+        image = VideoComposer._load_image(url, storage_service)
+    image = image.convert("RGB")
+    image.thumbnail((640, 640))
+    output = io.BytesIO()
+    image.save(output, format="JPEG", quality=82)
+    return output.getvalue()
+
+
+@router.get("/background/{background_id}/thumbnail", response_class=Response)
+def background_thumbnail(
+    background_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Vignette servie par l'application : l'écran ne dépend pas du stockage public."""
+    branding = db.query(CompanyBranding).filter(CompanyBranding.user_id == current_user.id).first()
+    target = next(
+        (item for item in _normalize_backgrounds(branding) if item.get("id") == background_id),
+        None,
+    ) if branding else None
+    if target is None:
+        raise HTTPException(status_code=404, detail="Fond introuvable dans la galerie.")
+    try:
+        content = _background_thumbnail(
+            target.get("url", ""), DEFAULT_BACKGROUND_FILES.get(target.get("system_key"))
+        )
+    except Exception as exc:
+        logger.warning("[Branding] Vignette du fond %s illisible : %s", background_id, exc)
+        raise HTTPException(status_code=503, detail="Image momentanément indisponible.") from None
+    return Response(content, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.post("/upload-logo", response_model=BrandingResponse)

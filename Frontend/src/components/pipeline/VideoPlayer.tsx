@@ -4,8 +4,8 @@ import { Download } from 'lucide-react';
 import { downloadUrl } from '../../utils/download';
 import Button from '../Button';
 import { Modal } from '../ui/Modal';
-import { Notice } from '../ui/Notice';
 import { useToast } from '../ui/toastContext';
+import VideoPlayback from '../VideoPlayback';
 
 interface VideoPlayerProps {
     /** Adresse du flux, jeton compris. */
@@ -17,8 +17,7 @@ interface VideoPlayerProps {
 
 const VideoPlayer = ({ src, title, fileName = 'video.mp4', onClose }: VideoPlayerProps) => {
     const notify = useToast();
-    const [failed, setFailed] = useState(false);
-    const [attempt, setAttempt] = useState(0);
+    const [missing, setMissing] = useState(false);
     const [downloading, setDownloading] = useState(false);
 
     const handleDownload = async () => {
@@ -38,29 +37,14 @@ const VideoPlayer = ({ src, title, fileName = 'video.mp4', onClose }: VideoPlaye
             onClose={onClose}
             size="lg"
             footer={(
-                <Button variant="outline" onClick={() => void handleDownload()} loading={downloading} disabled={failed}>
+                <Button variant="outline" onClick={() => void handleDownload()} loading={downloading} disabled={missing}>
                     <Download className="h-4 w-4" aria-hidden="true" /> Télécharger
                 </Button>
             )}
         >
-            {failed ? (
-                <Notice
-                    tone="danger"
-                    title="La vidéo ne peut pas être lue"
-                    action={<Button size="sm" variant="outline" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Réessayer</Button>}
-                >
-                    Le fichier est introuvable ou le stockage ne répond pas.
-                </Notice>
-            ) : (
-                <video
-                    key={attempt}
-                    src={src}
-                    controls
-                    playsInline
-                    className="mx-auto max-h-[65vh] max-w-full rounded-lg bg-black"
-                    onError={() => setFailed(true)}
-                />
-            )}
+            <div className="flex justify-center rounded-lg bg-ink">
+                <VideoPlayback src={src} className="max-h-[65vh]" onMissing={setMissing} />
+            </div>
         </Modal>
     );
 };

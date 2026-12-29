@@ -1,8 +1,10 @@
 /** Page de création de compte. */
 import { useState, type FormEvent } from 'react';
+import { Lock, Mail, UserRound } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import AuthContainer from '../components/AuthContainer';
 import Button from '../components/Button';
+import { IconField } from '../components/ui/IconField';
 import { PasswordField } from '../components/ui/PasswordField';
 import { PasswordRules } from '../components/ui/PasswordRules';
 import { useAuth } from '../context/AuthContext';
@@ -45,26 +47,22 @@ const Register = () => {
             )}
         >
             <form onSubmit={handleSubmit} className="space-y-5">
-                <div>
-                    <label htmlFor="name" className="field-label">Nom complet</label>
-                    <input id="name" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} className="field" />
-                </div>
-                <div>
-                    <label htmlFor="email" className="field-label">Adresse e-mail</label>
-                    <input
-                        id="email"
-                        type="email"
-                        autoComplete="email"
-                        placeholder="nom@entreprise.com"
-                        value={email}
-                        onChange={(event) => setEmail(event.target.value)}
-                        required
-                        className="field"
-                    />
-                </div>
+                <IconField id="name" label="Nom complet" icon={UserRound} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} />
+                <IconField
+                    id="email"
+                    label="Adresse e-mail"
+                    icon={Mail}
+                    type="email"
+                    autoComplete="email"
+                    placeholder="nom@entreprise.com"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    required
+                />
                 <PasswordField
                     id="password"
                     label="Mot de passe"
+                    icon={Lock}
                     autoComplete="new-password"
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
@@ -74,6 +72,7 @@ const Register = () => {
                 <PasswordField
                     id="confirmation"
                     label="Confirmer le mot de passe"
+                    icon={Lock}
                     autoComplete="new-password"
                     value={confirmation}
                     onChange={(event) => setConfirmation(event.target.value)}

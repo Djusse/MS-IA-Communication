@@ -184,6 +184,11 @@ export const deleteBrandingLogoById = async (logoId: string): Promise<BrandingDa
     return res.data;
 };
 
+/** Petite version d'un fond, chargée avec la session de l'utilisateur. */
+export const getBackgroundThumbnail = async (backgroundId: string): Promise<Blob> => (
+    (await api.get(`/branding/background/${backgroundId}/thumbnail`, { responseType: 'blob' })).data
+);
+
 /** Image d'une vidéo composée par le serveur à partir des réglages en cours de saisie. */
 export const previewBranding = async (
     format: BackgroundFormat,

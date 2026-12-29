@@ -720,6 +720,8 @@ def stream_pipeline_video(
     minio_object = None
     total_size: Optional[int] = None
     content_type = "video/mp4"
+    # Un stockage injoignable n'est pas un fichier absent : le lecteur doit pouvoir réessayer.
+    storage_unreachable = False
 
     try:
         from app.core.minio_client import MINIO_BUCKET, minio_client
@@ -730,6 +732,7 @@ def stream_pipeline_video(
             total_size = stat.size
             content_type = stat.content_type or content_type
     except Exception as exc:
+        storage_unreachable = getattr(exc, "code", None) not in {"NoSuchKey", "NoSuchObject", "NoSuchBucket"}
         logger.info("stream_pipeline_video : lecture R2 indisponible — %s", exc)
 
     # Compatibilité avec les vidéos produites avant le passage de MinIO local à
@@ -861,10 +864,13 @@ def stream_pipeline_video(
                     source.release_conn()
                 except Exception:
                     pass
+            storage_unreachable = True
             logger.warning("stream_pipeline_video : lecture MinIO impossible — %s", exc)
 
     stored = get_file(db, object_key)
     if not stored or not stored.data:
+        if storage_unreachable:
+            raise HTTPException(status_code=503, detail="Le stockage ne répond pas. Réessayez dans un instant.")
         raise HTTPException(status_code=404, detail="Vidéo non disponible.")
 
     data = bytes(stored.data)

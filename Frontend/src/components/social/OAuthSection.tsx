@@ -5,6 +5,7 @@ import type { SocialConnection } from '../../types/social';
 import { openAuthPopup, savePendingOAuth } from '../../utils/authPopup';
 import { errorMessage } from '../../utils/errors';
 import Button from '../Button';
+import ReturnAddress from './ReturnAddress';
 import { ConfirmDialog } from '../ui/Modal';
 import { Notice } from '../ui/Notice';
 import { PlatformIcon, platformLabel } from '../ui/PlatformIcon';
@@ -22,6 +23,8 @@ const OAuthSection = () => {
     const [connections, setConnections] = useState<SocialConnection[] | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [pending, setPending] = useState<string | null>(null);
+    /** Fenêtre refermée sans connexion : le réseau a souvent refusé l'adresse de retour. */
+    const [unfinished, setUnfinished] = useState<{ provider: string; address: string } | null>(null);
     const [toDisconnect, setToDisconnect] = useState<string | null>(null);
 
     const load = useCallback(async () => {
@@ -41,14 +44,18 @@ const OAuthSection = () => {
     const handleConnect = async (provider: string) => {
         setPending(provider);
         setError(null);
+        setUnfinished(null);
+        let address: string | null = null;
         try {
             const outcome = await openAuthPopup(async () => {
                 const { auth_url: url, state, code_verifier: codeVerifier } = await initiateOAuth(provider);
                 savePendingOAuth({ provider, state, codeVerifier });
+                address = new URL(url).searchParams.get('redirect_uri');
                 return url;
             });
             if (outcome && !outcome.ok) throw new Error(outcome.message);
             await load();
+            if (!outcome && address) setUnfinished({ provider, address });
             if (outcome) notify(`${platformLabel(provider)} est connecté.`);
         } catch (failure) {
             setError(`${platformLabel(provider)} : ${errorMessage(failure, 'la connexion n’a pas abouti.')}`);
@@ -78,6 +85,12 @@ const OAuthSection = () => {
                 <p className="mt-0.5 text-sm text-gray-500">Connexion directe avec votre compte.</p>
             </div>
             {error && <Notice tone="danger" className="m-5">{error}</Notice>}
+            {unfinished && (
+                <Notice tone="warning" className="m-5" title={`${platformLabel(unfinished.provider)} n’est pas encore connecté`}>
+                    <p className="mb-3">Si la fenêtre affichait « redirect_uri_mismatch » ou « URL bloquée », le réseau ne connaît pas encore l’adresse de votre site.</p>
+                    <ReturnAddress network={unfinished.provider} address={unfinished.address} />
+                </Notice>
+            )}
             <ul className="divide-y divide-gray-200">
                 {NETWORKS.map(({ id, hint }) => {
                     const connection = connections?.find(({ provider }) => provider === id);

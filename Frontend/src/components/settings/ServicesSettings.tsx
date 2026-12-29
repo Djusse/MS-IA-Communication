@@ -10,6 +10,7 @@ import { Notice } from '../ui/Notice';
 import { PasswordField } from '../ui/PasswordField';
 import { StatusPill } from '../ui/StatusPill';
 import { useToast } from '../ui/toastContext';
+import ReturnAddress from '../social/ReturnAddress';
 import { SettingsSection } from './SettingsSection';
 
 const AI_SERVICES: Record<string, { purpose: string; keyUrl: string }> = {
@@ -87,19 +88,20 @@ const ServiceDialog = ({ service, onSaved, onClose }: { service: ServiceConfig; 
                         />
                     </>
                 )}
+                {service.additional_config?.redirect_uri && <ReturnAddress network={service.id} address={service.additional_config.redirect_uri} />}
                 {error && <Notice tone="danger">{error}</Notice>}
             </form>
         </Modal>
     );
 };
 
-const ServiceRow = ({ service, detail, onConfigure }: { service: ServiceConfig; detail?: string; onConfigure?: () => void }) => (
+const ServiceRow = ({ service, detail, readyLabel = 'Configuré', onConfigure }: { service: ServiceConfig; detail?: string; readyLabel?: string; onConfigure?: () => void }) => (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5">
         <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-gray-900">{service.name}</p>
             {detail && <p className="truncate text-sm text-gray-500">{detail}</p>}
         </div>
-        <StatusPill tone={service.configured ? 'success' : 'neutral'}>{service.configured ? 'Configuré' : 'À configurer'}</StatusPill>
+        <StatusPill tone={service.configured ? 'success' : 'neutral'}>{service.configured ? readyLabel : 'À configurer'}</StatusPill>
         {onConfigure && <Button size="sm" variant="outline" onClick={onConfigure} aria-label={`${service.configured ? 'Modifier' : 'Configurer'} ${service.name}`}>{service.configured ? 'Modifier' : 'Configurer'}</Button>}
     </li>
 );
@@ -133,7 +135,16 @@ export const ServicesSettings = () => {
                 description={<>Facultatif et réservé aux personnes qui ont créé leur propre application chez chaque réseau. Avec <Link to="/social" className="font-medium text-brand-700 underline">Zernio</Link>, une seule clé suffit pour TikTok et LinkedIn.</>}
             >
                 <ul className={list}>
-                    {pick(NETWORKS).map((service) => <ServiceRow key={service.id} service={service} onConfigure={() => setEditing(service)} />)}
+                    {pick(NETWORKS).map((service) => (
+                        // Des clés enregistrées ne disent pas que le compte est relié : cela se voit dans « Réseaux sociaux ».
+                        <ServiceRow
+                            key={service.id}
+                            service={service}
+                            readyLabel="Clés enregistrées"
+                            detail={service.configured ? 'Reliez ensuite votre compte dans « Réseaux sociaux ».' : undefined}
+                            onConfigure={() => setEditing(service)}
+                        />
+                    ))}
                 </ul>
             </SettingsSection>
             <SettingsSection title="Stockage des fichiers" description="Ce réglage se fait dans le fichier .env du serveur.">

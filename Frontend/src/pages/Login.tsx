@@ -1,8 +1,10 @@
 /** Page de connexion. */
 import { useState, type FormEvent } from 'react';
+import { Lock, Mail } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import AuthContainer from '../components/AuthContainer';
 import Button from '../components/Button';
+import { IconField } from '../components/ui/IconField';
 import { PasswordField } from '../components/ui/PasswordField';
 import { useAuth } from '../context/AuthContext';
 
@@ -19,8 +21,8 @@ const Login = () => {
 
     return (
         <AuthContainer
-            title="Connexion"
-            description="Retrouvez vos projets, vos vidéos et vos publications."
+            title="Bon retour parmi nous"
+            description="Connectez-vous pour retrouver vos projets et vos vidéos."
             footer={(
                 <>
                     Pas encore de compte ?{' '}
@@ -29,22 +31,21 @@ const Login = () => {
             )}
         >
             <form onSubmit={handleSubmit} className="space-y-5">
-                <div>
-                    <label htmlFor="email" className="field-label">Adresse e-mail</label>
-                    <input
-                        id="email"
-                        type="email"
-                        autoComplete="email"
-                        placeholder="nom@entreprise.com"
-                        value={email}
-                        onChange={(event) => setEmail(event.target.value)}
-                        required
-                        className="field"
-                    />
-                </div>
+                <IconField
+                    id="email"
+                    label="Adresse e-mail"
+                    icon={Mail}
+                    type="email"
+                    autoComplete="email"
+                    placeholder="nom@entreprise.com"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    required
+                />
                 <PasswordField
                     id="password"
                     label="Mot de passe"
+                    icon={Lock}
                     autoComplete="current-password"
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}

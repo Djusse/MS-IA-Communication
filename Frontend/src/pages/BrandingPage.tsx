@@ -117,17 +117,22 @@ const BrandingPage = () => {
                             onDelete={(logo) => setRemoval({ name: logo.name || 'ce logo', run: () => deleteBrandingLogoById(logo.id) })}
                         />
                     </SettingsSection>
-                    <SettingsSection title="Fond de la vidéo">
+                    <SettingsSection title="Fond de la vidéo" description="Choisissez un format, puis l’image ou la couleur affichée derrière le texte.">
                         <BackgroundSettings
                             backgrounds={branding.backgrounds ?? []}
                             selections={selections}
+                            color={draft.background_color}
+                            // Le format réglé est aussi celui de l'aperçu : chaque changement se voit.
+                            format={previewFormat}
+                            onFormatChange={setPreviewFormat}
                             busy={busy}
-                            onUpload={(file) => void run(() => uploadBrandingBackground(file), 'Fond ajouté. Choisissez le format qui l’utilise.')}
-                            onSelect={(format, id) => {
-                                // L'aperçu passe au format modifié, sinon le changement resterait invisible.
-                                setPreviewFormat(format);
-                                void run(() => setDefaultBackground(format, id), 'Fond modifié.');
-                            }}
+                            onUpload={(file) => void run(() => uploadBrandingBackground(file), 'Fond ajouté. Cliquez dessus pour l’utiliser.')}
+                            onSelect={(id) => void run(() => setDefaultBackground(previewFormat, id), 'Fond modifié.')}
+                            onSelectAll={(id) => void run(async () => {
+                                await setDefaultBackground('portrait', id);
+                                await setDefaultBackground('square', id);
+                                return setDefaultBackground('landscape', id);
+                            }, 'Fond modifié pour les trois formats.')}
                             onDelete={(background) => setRemoval({ name: background.name || 'ce fond', run: () => deleteBrandingBackground(background.id) })}
                         />
                     </SettingsSection>

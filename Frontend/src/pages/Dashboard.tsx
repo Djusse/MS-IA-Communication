@@ -11,16 +11,16 @@ import { useTranslation } from '../context/LanguageContext';
 
 const CREATION_PATHS: Array<{ icon: LucideIcon; title: string; description: string; to: string }> = [
     {
-        icon: PenLine,
-        title: 'Un contenu, étape par étape',
-        description: 'Partez d’un document, d’un lien ou d’une idée et validez chaque étape.',
-        to: '/projects/new',
-    },
-    {
         icon: FileSpreadsheet,
         title: 'Plusieurs contenus depuis Excel',
         description: 'Importez un fichier : une ligne donne une vidéo ou un message.',
         to: '/pipeline/upload',
+    },
+    {
+        icon: PenLine,
+        title: 'Un contenu, étape par étape',
+        description: 'Partez d’un document, d’un lien ou d’une idée et validez chaque étape.',
+        to: '/projects/new',
     },
     {
         icon: Sheet,
