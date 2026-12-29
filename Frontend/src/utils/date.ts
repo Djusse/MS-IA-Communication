@@ -8,11 +8,16 @@
 export const parseServerDate = (value: string): Date =>
     new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}Z`);
 
-export const formatDateTime = (value: string | null | undefined, locale = 'fr-FR'): string => {
-    if (!value) return '';
-    const date = parseServerDate(value);
+const format = (date: Date, locale: string): string => {
     if (Number.isNaN(date.getTime())) return '';
     return new Intl.DateTimeFormat(locale, {
         day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
     }).format(date);
 };
+
+export const formatDateTime = (value: string | null | undefined, locale = 'fr-FR'): string =>
+    (value ? format(parseServerDate(value), locale) : '');
+
+/** Date prévue dans un classeur ou une feuille : c'est déjà l'heure locale, affichée telle qu'elle est écrite. */
+export const formatPlannedDate = (value: string | null | undefined, locale = 'fr-FR'): string =>
+    (value ? format(new Date(value), locale) : '');

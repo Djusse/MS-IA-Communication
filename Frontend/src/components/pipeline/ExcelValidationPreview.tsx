@@ -1,6 +1,6 @@
 /** Résultat du contrôle d'un classeur : ce qui passera, ce qui sera ignoré et pourquoi. */
 import type { ExcelSkippedRow, ExcelValidationResponse } from '../../api/pipeline';
-import { formatDateTime } from '../../utils/date';
+import { formatPlannedDate } from '../../utils/date';
 import { Notice } from '../ui/Notice';
 import { PlatformIcon, platformLabel } from '../ui/PlatformIcon';
 
@@ -42,7 +42,7 @@ const ExcelValidationPreview = ({ result }: { result: ExcelValidationResponse })
                                 <td className="whitespace-nowrap px-5 py-3 text-gray-600">
                                     <span className="inline-flex items-center gap-2"><PlatformIcon platform={row.plateforme_cible} />{row.type_publication === 'video' ? `Vidéo ${row.duree_souhaitee} s` : `Message ${platformLabel(row.plateforme_cible)}`}</span>
                                 </td>
-                                <td className="whitespace-nowrap px-5 py-3 text-gray-600">{formatDateTime(row.date_publication) || 'Sans date'}</td>
+                                <td className="whitespace-nowrap px-5 py-3 text-gray-600">{formatPlannedDate(row.date_publication) || 'Sans date'}</td>
                             </tr>
                         ))}
                     </tbody>

@@ -4,7 +4,7 @@ import { ChevronDown, Copy, ExternalLink, Loader2, Play, RefreshCw, RotateCcw, S
 import { Link } from 'react-router-dom';
 import { getPipelineLogs, getVideoStreamProxyUrl, retryPipelineRow, type PipelineRowStatus, type RowLog } from '../../api/pipeline';
 import { copyText } from '../../utils/clipboard';
-import { formatDateTime } from '../../utils/date';
+import { formatPlannedDate } from '../../utils/date';
 import { errorMessage } from '../../utils/errors';
 import Button from '../Button';
 import { Notice } from '../ui/Notice';
@@ -84,7 +84,7 @@ const MonitorRow = ({ row, batchId, onPlay, onRetried }: { row: PipelineRowStatu
                     <p className="truncate font-semibold text-gray-900">{row.id_video || 'Sans identifiant'}</p>
                     <p className="text-sm text-gray-500">
                         {isVideo ? 'Vidéo' : 'Message'} {platformLabel(row.plateforme_cible)}
-                        {row.date_publication && `, prévu le ${formatDateTime(row.date_publication)}`}
+                        {row.date_publication && `, prévu le ${formatPlannedDate(row.date_publication)}`}
                     </p>
                 </div>
                 <StatusPill tone={tone}>{label}</StatusPill>

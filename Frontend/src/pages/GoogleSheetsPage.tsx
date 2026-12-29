@@ -14,7 +14,7 @@ import { PlatformIcon, platformLabel } from '../components/ui/PlatformIcon';
 import { StatusPill } from '../components/ui/StatusPill';
 import { useToast } from '../components/ui/toastContext';
 import { openAuthPopup, savePendingOAuth } from '../utils/authPopup';
-import { formatDateTime } from '../utils/date';
+import { formatDateTime, formatPlannedDate } from '../utils/date';
 import { errorMessage } from '../utils/errors';
 
 const STORAGE_KEY = 'megaFlow_spreadsheetId';
@@ -175,7 +175,7 @@ const GoogleSheetsPage = () => {
                                             <td className="px-5 py-3 font-medium text-gray-900">{row.id_video || `Ligne ${row.row_number}`}</td>
                                             <td className="px-5 py-3 text-gray-600">{row.nom_produit}</td>
                                             <td className="whitespace-nowrap px-5 py-3 text-gray-600"><span className="inline-flex items-center gap-2"><PlatformIcon platform={row.plateforme_cible} />{row.type_publication === 'video' ? 'Vidéo' : 'Message'} {platformLabel(row.plateforme_cible)}</span></td>
-                                            <td className="whitespace-nowrap px-5 py-3 text-gray-600">{formatDateTime(row.date_publication) || 'Sans date'}</td>
+                                            <td className="whitespace-nowrap px-5 py-3 text-gray-600">{formatPlannedDate(row.date_publication) || 'Sans date'}</td>
                                         </tr>
                                     ))}
                                 </tbody>
