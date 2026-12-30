@@ -99,6 +99,9 @@ class PipelineRow(Base):
 
     # Étape d'une ligne SCHEDULED dont le contenu est fabriqué et n'attend que sa date.
     STEP_READY = "ready"
+    # Étape d'une ligne dont l'envoi a été annulé par l'utilisateur. Comme une simulation,
+    # elle est terminée (PUBLISHED) sans que rien ne soit parti.
+    STEP_CANCELLED = "cancelled"
 
     @property
     def is_waiting_for_date(self) -> bool:
@@ -114,6 +117,8 @@ class PipelineRow(Base):
         status = self.status.value if isinstance(self.status, PipelineStatus) else str(self.status)
         if status == PipelineStatus.PUBLISHED.value and self.current_step == "simulated":
             return "READY"
+        if status == PipelineStatus.PUBLISHED.value and self.current_step == self.STEP_CANCELLED:
+            return "CANCELLED"
         return status
 
     def __repr__(self):

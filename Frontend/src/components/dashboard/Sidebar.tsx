@@ -1,6 +1,6 @@
 /** Navigation principale. Dans un projet, elle donne aussi accès à ses historiques. */
 import {
-    Building2, FileText, Film, LayoutDashboard, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen,
+    Building2, CalendarDays, FileText, Film, LayoutDashboard, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen,
     Send, Settings, Share2, Video, X, type LucideIcon,
 } from 'lucide-react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -39,6 +39,7 @@ const Sidebar = ({ collapsed, onToggleCollapsed, drawerOpen, onCloseDrawer }: Si
     const mainItems: NavItem[] = [
         { icon: LayoutDashboard, label: t('nav.projects'), path: '/dashboard', matches: /^\/(projects(?!\/[^/]+\/(history|video-history|publications))|pipeline|sheets)/ },
         { icon: Video, label: t('nav.media'), path: '/video-monitor', alerts: alerts.length },
+        { icon: CalendarDays, label: t('nav.calendar'), path: '/calendar' },
         { icon: Share2, label: t('nav.social'), path: '/social' },
         { icon: Building2, label: t('nav.branding'), path: '/branding' },
         { icon: LayoutTemplate, label: t('nav.templates'), path: '/templates' },

@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_current_user_from_query, get_db
@@ -28,6 +28,7 @@ from app.models.pipeline import PipelineBatch, PipelineRow, PipelineStatus
 from app.models.user import User
 from app.models.video_settings import VideoSettings
 from app.services.pipeline_orchestrator import PipelineOrchestrator
+from app.services.excel_corrections import Corrections
 from app.services.excel_importer import ExcelImporter, excel_row_to_preview
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,21 @@ class ComplianceResponse(BaseModel):
     skipped_rows: list[dict]
     errors: list[str]
     warnings: list[str]
+    fixes: list[dict]
+    issues: list[dict]
+
+
+_CORRECTIONS = TypeAdapter(Corrections)
+
+
+def _read_corrections(value: Optional[str]) -> Corrections:
+    """Réponses de l'utilisateur, envoyées en JSON à côté du fichier : ``{"5": {"type_contenu": "educatif"}}``."""
+    if not value:
+        return {}
+    try:
+        return _CORRECTIONS.validate_json(value)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Les corrections envoyées sont illisibles.") from exc
 
 
 class RowStatusItem(BaseModel):
@@ -260,6 +276,7 @@ async def run_pipeline(
 async def prepare_pipeline(
     file: UploadFile = File(...),
     script_version_id: str | None = Form(None),
+    corrections: Optional[str] = Form(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -284,6 +301,7 @@ async def prepare_pipeline(
             publication_mode=publication_mode,
             real_publication_confirmed=real_confirmed,
             source="excel_review",
+            corrections=_read_corrections(corrections),
         )
         return RunBatchResponse(batch_id=batch_id)
     except ValueError as exc:
@@ -413,13 +431,14 @@ async def retry_pipeline_row(row_id: str, db: Session = Depends(get_db), current
 @router.post("/validate", response_model=ComplianceResponse)
 async def validate_pipeline_file(
     file: UploadFile = File(...),
+    corrections: Optional[str] = Form(default=None),
     current_user: User = Depends(get_current_user),
 ):
     """Valide un Excel sans lancer le pipeline ni appeler de provider IA."""
     filename = file.filename or ""
     if not filename.lower().endswith((".xlsx", ".xls")):
         raise HTTPException(status_code=400, detail="Format de fichier non supporté. Seuls les fichiers .xlsx et .xls sont acceptés.")
-    result = ExcelImporter().parse(await file.read(), filename)
+    result = ExcelImporter().parse(await file.read(), filename, _read_corrections(corrections))
     warnings = [warning for row in result.valid_rows for warning in row.warnings]
     return ComplianceResponse(
         valid=not result.errors and bool(result.valid_rows),
@@ -429,6 +448,8 @@ async def validate_pipeline_file(
         skipped_rows=result.skipped_rows,
         errors=result.errors,
         warnings=warnings,
+        fixes=result.fixes,
+        issues=result.issues,
     )
 
 
@@ -1031,7 +1052,7 @@ def get_published_pipelines(
         .filter(
             PipelineRow.user_id == str(current_user.id),
             PipelineRow.status == PipelineStatus.PUBLISHED,
-            PipelineRow.current_step != "simulated",
+            PipelineRow.current_step.notin_(("simulated", PipelineRow.STEP_CANCELLED)),
         )
         .order_by(PipelineRow.date_publication.desc())
         .offset(skip)

@@ -16,7 +16,9 @@ import logging
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Dict, List, Optional, Set, Any
+from typing import Dict, Iterable, List, Optional, Set, Any
+
+from app.services.excel_corrections import SEND_TIME, Corrections, RowReview, group, header_key, review_row
 
 try:
     import openpyxl
@@ -96,6 +98,9 @@ class ImportResult:
     valid_rows: List[ExcelRowV2]
     skipped_rows: List[dict]
     errors: List[str]
+    # Écritures corrigées d'office, et questions à poser à l'utilisateur.
+    fixes: List[dict] = field(default_factory=list)
+    issues: List[dict] = field(default_factory=list)
 
 
 # ─── ExcelImporter ────────────────────────────────────────────────────────────
@@ -205,10 +210,10 @@ class ExcelImporter:
         "%d/%m/%Y",
     )
 
-    def parse(self, file_bytes: bytes, filename: str) -> ImportResult:
-        return self._parse_worksheet(file_bytes=file_bytes, filename=filename)
-
-    def _parse_worksheet(self, file_bytes: bytes, filename: str) -> ImportResult:
+    def parse(
+        self, file_bytes: bytes, filename: str, corrections: Optional[Corrections] = None
+    ) -> ImportResult:
+        """Lit un classeur. ``corrections`` : valeurs choisies par l'utilisateur, par ligne et colonne."""
         if not OPENPYXL_AVAILABLE:
             return ImportResult([], [], ["La librairie openpyxl est absente du serveur."])
 
@@ -250,57 +255,17 @@ class ExcelImporter:
                     [f"Colonnes obligatoires manquantes dans l'en-tête : {missing_headers}"],
                 )
 
-            valid_rows: List[ExcelRowV2] = []
-            skipped_rows: List[dict] = []
-
-            data_row_number = 0
-            for row_values in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
-                if not any(v is not None and str(v).strip() != "" for v in row_values):
-                    continue
-
-                data_row_number += 1
-                excel_row_number = header_row_idx + data_row_number
-
-                raw: Dict[str, object] = {}
-                for col_name, col_idx in col_map.items():
-                    raw[col_name] = row_values[col_idx] if col_idx < len(row_values) else None
-
-                row_obj, skip_info = self._validate_row(raw, excel_row_number)
-                if skip_info is not None:
-                    skipped_rows.append(skip_info)
-                    continue
-
-                if row_obj is None:
-                    skipped_rows.append({
-                        "row": excel_row_number,
-                        "reason": "Ligne invalide (raison inconnue)",
-                        "column": "",
-                    })
-                    continue
-
-                coherence_errors = self._check_coherence(row_obj)
-                if coherence_errors:
-                    for reason in coherence_errors:
-                        logger.warning(
-                            "Ligne %d (%s) rejetée — cohérence : %s",
-                            excel_row_number,
-                            row_obj.id_video,
-                            reason,
-                        )
-                        skipped_rows.append({
-                            "row": excel_row_number,
-                            "reason": reason,
-                            "column": "coherence",
-                        })
-                else:
-                    valid_rows.append(row_obj)
-
-            return ImportResult(valid_rows=valid_rows, skipped_rows=skipped_rows, errors=[])
+            return self._read_rows(
+                ws.iter_rows(min_row=header_row_idx + 1, values_only=True),
+                col_map, header_row_idx, corrections or {},
+            )
 
         finally:
             wb.close()
 
-    def parse_sheet_rows(self, rows: List[List[Any]]) -> ImportResult:
+    def parse_sheet_rows(
+        self, rows: List[List[Any]], corrections: Optional[Corrections] = None
+    ) -> ImportResult:
         """
         Parse des lignes brutes Google Sheets (liste de listes) selon le schéma Document 0.
         Réutilise la même logique de validation que ``parse()`` sur fichier Excel.
@@ -317,7 +282,7 @@ class ExcelImporter:
             for col_idx, cell_value in enumerate(row_values):
                 if cell_value is None:
                     continue
-                normalized = str(cell_value).strip().lower().replace(" ", "_")
+                normalized = header_key(cell_value)
                 for known_col in all_known_columns:
                     if normalized == known_col.lower():
                         candidate_map[known_col] = col_idx
@@ -345,45 +310,60 @@ class ExcelImporter:
                 [f"Colonnes obligatoires manquantes dans l'en-tête : {missing_headers}"],
             )
 
+        return self._read_rows(rows[header_row_idx:], col_map, header_row_idx, corrections or {})
+
+    def _read_rows(
+        self,
+        rows: Iterable[Any],
+        col_map: Dict[str, int],
+        header_row_idx: int,
+        corrections: Corrections,
+    ) -> ImportResult:
+        """Corrige puis valide chaque ligne de données, Excel ou Google Sheets."""
         valid_rows: List[ExcelRowV2] = []
         skipped_rows: List[dict] = []
-        data_row_number = 0
+        reviews: List[tuple[int, str, RowReview]] = []
+        text_columns = [
+            "nom_produit", "probleme_resolu", "solution_proposee", "benefice_principal", "appel_action",
+        ]
+        row_number = header_row_idx
 
-        for row_values in rows[header_row_idx:]:
+        for row_values in rows:
             if not any(v is not None and str(v).strip() != "" for v in row_values):
                 continue
+            row_number += 1
 
-            data_row_number += 1
-            excel_row_number = header_row_idx + data_row_number
+            raw: Dict[str, object] = {
+                name: row_values[index] if index < len(row_values) else None
+                for name, index in col_map.items()
+            }
+            raw.update({
+                name: value for name, value in corrections.get(row_number, {}).items()
+                if name in self.REQUIRED_COLUMNS or name == SEND_TIME
+            })
+            label = str(raw.get("nom_produit") or raw.get("id_video") or "").strip()
+            review = review_row(raw, text_columns, self._parse_datetime)
+            # Une valeur que l'utilisateur vient de choisir n'est pas une correction à lui signaler.
+            answered = corrections.get(row_number, {})
+            review.fixes = [fix for fix in review.fixes if fix["column"] not in answered]
+            reviews.append((row_number, label, review))
 
-            raw: Dict[str, object] = {}
-            for col_name, col_idx in col_map.items():
-                raw[col_name] = row_values[col_idx] if col_idx < len(row_values) else None
-
-            row_obj, skip_info = self._validate_row(raw, excel_row_number)
-            if skip_info is not None:
+            row_obj, skip_info = self._validate_row(raw, row_number)
+            if row_obj is None:
                 skipped_rows.append(skip_info)
                 continue
-            if row_obj is None:
-                skipped_rows.append({
-                    "row": excel_row_number,
-                    "reason": "Ligne invalide (raison inconnue)",
-                    "column": "",
-                })
-                continue
-
             coherence_errors = self._check_coherence(row_obj)
             if coherence_errors:
-                for reason in coherence_errors:
-                    skipped_rows.append({
-                        "row": excel_row_number,
-                        "reason": reason,
-                        "column": "coherence",
-                    })
+                skipped_rows.extend(
+                    {"row": row_number, "reason": reason, "column": "coherence"} for reason in coherence_errors
+                )
             else:
                 valid_rows.append(row_obj)
 
-        return ImportResult(valid_rows=valid_rows, skipped_rows=skipped_rows, errors=[])
+        fixes, issues = group(reviews)
+        return ImportResult(
+            valid_rows=valid_rows, skipped_rows=skipped_rows, errors=[], fixes=fixes, issues=issues
+        )
 
     def _detect_header(self, ws) -> tuple:
         all_known_columns: Set[str] = set(self.REQUIRED_COLUMNS) | set(self.OPTIONAL_COLUMNS)
@@ -393,7 +373,7 @@ class ExcelImporter:
             for col_idx, cell_value in enumerate(row_values):
                 if cell_value is None:
                     continue
-                normalized = str(cell_value).strip().lower().replace(" ", "_")
+                normalized = header_key(cell_value)
                 for known_col in all_known_columns:
                     if normalized == known_col.lower():
                         col_map[known_col] = col_idx

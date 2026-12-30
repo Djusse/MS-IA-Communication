@@ -13,10 +13,11 @@ const ROW_STATUS: Record<string, { label: string; tone: StatusTone }> = {
     READY: { label: 'Prête', tone: 'success' },
     PUBLISHED: { label: 'Publiée', tone: 'success' },
     FAILED: { label: 'Échec', tone: 'danger' },
+    CANCELLED: { label: 'Envoi annulé', tone: 'neutral' },
 };
 
 /** États qui n'évoluent plus sans action de l'utilisateur. */
-const FINAL = ['READY', 'PUBLISHED', 'FAILED'];
+const FINAL = ['READY', 'PUBLISHED', 'FAILED', 'CANCELLED'];
 const PRODUCTION = ['PENDING', 'ROUTING', 'GENERATING', 'TTS', 'SRT', 'COMPOSING', 'READY'];
 
 /** Contenu fabriqué à l'avance, qui n'attend plus que sa date de publication. */

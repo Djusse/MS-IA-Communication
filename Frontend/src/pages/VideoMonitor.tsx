@@ -30,6 +30,7 @@ const STATUSES: Record<VideoStatus, { label: string; tone: StatusTone }> = {
     PROCESSING: { label: 'En montage', tone: 'progress' },
     READY: { label: 'Prêt', tone: 'success' },
     FAILED: { label: 'Échec', tone: 'danger' },
+    CANCELLED: { label: 'Annulé', tone: 'neutral' },
 };
 const PUBLICATIONS: Record<PublicationStatus, { label: string; tone: StatusTone }> = {
     NOT_PUBLISHED: { label: 'Non publié', tone: 'neutral' },

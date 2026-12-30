@@ -81,6 +81,7 @@ async def _publish_due_posts() -> None:
     from app.models.video_version import VideoVersion
     from app.models.enums import VideoStatus, WorkflowStatus
     from app.services.pipeline_publication_service import pipeline_publication_service, sending_enabled
+    from app.services.publication_schedule import claim_due_post
     from app.services.social_publishing import social_publishing_manager
     from app.services.oauth_service import oauth_manager
     from app.services.storage_service import storage_service
@@ -117,6 +118,10 @@ async def _publish_due_posts() -> None:
 
         for post in due_posts:
             try:
+                # Annulé ou déplacé pendant l'envoi des vidéos précédentes.
+                db.refresh(post)
+                if post.status != "pending" or post.scheduled_at > now:
+                    continue
                 blocked = None
                 if not sending_enabled(db, post.user_id):
                     blocked = "L’envoi était désactivé dans Paramètres à l’heure prévue. La vidéo est conservée."
@@ -133,6 +138,10 @@ async def _publish_due_posts() -> None:
                     post.error_message = TEST_VIDEO_NOTICE
                     db.commit()
                     logger.info("[Scheduler] Post %s simulé : vidéo de qualité test", post.id)
+                    continue
+
+                if not claim_due_post(db, post, now):
+                    logger.info("[Scheduler] Post %s annulé ou déplacé entre-temps", post.id)
                     continue
 
                 logger.info(f"[Scheduler] Publishing post {post.id} to {post.provider_name}")
@@ -286,7 +295,9 @@ def _imported_sheet_rows(db, user_id: str, spreadsheet_id: str) -> set:
         )
         .all()
     )
-    return {_sheet_row_key(snapshot) for (snapshot,) in rows if snapshot}
+    imported = {_sheet_row_key(snapshot) for (snapshot,) in rows if snapshot}
+    # L'heure d'envoi a pu être choisie à l'import : dans la feuille, la date est restée sans heure.
+    return imported | {(*row_key[:-1], f"{row_key[-1][:10]}T00:00:00") for row_key in imported}
 
 
 async def _check_auto_publish_sheets():

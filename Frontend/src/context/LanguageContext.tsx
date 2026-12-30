@@ -14,6 +14,7 @@ interface TranslationBundle {
   'nav.toggleExpand': string;
   'nav.history': string;
   'nav.media': string;
+  'nav.calendar': string;
   'nav.social': string;
   'nav.branding': string;
   'nav.templates': string;
@@ -347,6 +348,7 @@ const translations: Record<Language, TranslationBundle> = {
     'nav.toggleExpand': 'Développer',
     'nav.history': 'Historique',
     'nav.media': 'Suivi des médias',
+    'nav.calendar': 'Calendrier',
     'nav.social': 'Réseaux sociaux',
     'nav.branding': 'Identité visuelle',
     'nav.templates': 'Modèles de rédaction',
@@ -661,6 +663,7 @@ const translations: Record<Language, TranslationBundle> = {
     'nav.toggleExpand': 'Expand',
     'nav.history': 'History',
     'nav.media': 'Media tracking',
+    'nav.calendar': 'Calendar',
     'nav.social': 'Social networks',
     'nav.branding': 'Branding',
     'nav.templates': 'Writing templates',

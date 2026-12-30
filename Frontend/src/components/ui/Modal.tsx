@@ -92,11 +92,13 @@ interface ConfirmDialogProps {
     onClose: () => void;
     loading?: boolean;
     danger?: boolean;
+    /** À changer quand l'action elle-même est une annulation. */
+    cancelLabel?: string;
     children?: ReactNode;
 }
 
 export const ConfirmDialog = ({
-    title, description, confirmLabel, onConfirm, onClose, loading = false, danger = true, children,
+    title, description, confirmLabel, onConfirm, onClose, loading = false, danger = true, cancelLabel = 'Annuler', children,
 }: ConfirmDialogProps) => (
     <Modal
         title={title}
@@ -105,7 +107,7 @@ export const ConfirmDialog = ({
         locked={loading}
         footer={(
             <>
-                <Button variant="outline" onClick={onClose} disabled={loading}>Annuler</Button>
+                <Button variant="outline" onClick={onClose} disabled={loading}>{cancelLabel}</Button>
                 <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} loading={loading}>{confirmLabel}</Button>
             </>
         )}

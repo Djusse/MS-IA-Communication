@@ -1,12 +1,15 @@
 /** Suivi d'un lot : avancement de chaque contenu, lecture, texte et détails techniques. */
 import { useMemo, useState } from 'react';
-import { ChevronDown, Copy, ExternalLink, Loader2, Play, RefreshCw, RotateCcw, Send } from 'lucide-react';
+import { CalendarX, ChevronDown, Copy, ExternalLink, Loader2, Play, RefreshCw, RotateCcw, Send } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { getPipelineLogs, getVideoStreamProxyUrl, retryPipelineRow, type PipelineRowStatus, type RowLog } from '../../api/pipeline';
 import { copyText } from '../../utils/clipboard';
+import { cancelCampaign } from '../../api/schedule';
 import { formatPlannedDate } from '../../utils/date';
 import { errorMessage } from '../../utils/errors';
 import Button from '../Button';
+import ScheduleButton from '../schedule/ScheduleButton';
+import { ConfirmDialog } from '../ui/Modal';
 import { Notice } from '../ui/Notice';
 import { PlatformIcon, platformLabel } from '../ui/PlatformIcon';
 import { StatusPill } from '../ui/StatusPill';
@@ -39,7 +42,7 @@ const RowDetails = ({ log }: { log?: RowLog }) => {
     );
 };
 
-const MonitorRow = ({ row, batchId, onPlay, onRetried }: { row: PipelineRowStatus; batchId: string; onPlay: () => void; onRetried: () => void }) => {
+const MonitorRow = ({ row, batchId, onPlay, onChanged }: { row: PipelineRowStatus; batchId: string; onPlay: () => void; onChanged: () => void }) => {
     const notify = useToast();
     const [open, setOpen] = useState(false);
     const [retrying, setRetrying] = useState(false);
@@ -63,7 +66,7 @@ const MonitorRow = ({ row, batchId, onPlay, onRetried }: { row: PipelineRowStatu
         setRetrying(true);
         try {
             await retryPipelineRow(row.row_id);
-            onRetried();
+            onChanged();
         } catch (error) {
             notify(errorMessage(error, 'Ce contenu n’a pas pu être relancé.'), 'error');
         } finally {
@@ -88,9 +91,15 @@ const MonitorRow = ({ row, batchId, onPlay, onRetried }: { row: PipelineRowStatu
                     </p>
                 </div>
                 <StatusPill tone={tone}>{label}</StatusPill>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                     {isVideo && (isPlayable(row.status) || row.video_url) && (
                         <Button size="sm" variant="secondary" onClick={onPlay}><Play className="h-4 w-4" aria-hidden="true" /> Voir</Button>
+                    )}
+                    {(row.status === 'SCHEDULED' || row.status === 'CANCELLED') && row.date_publication && (
+                        <ScheduleButton
+                            item={{ id: row.row_id, kind: 'row', title: row.id_video || 'Contenu', platform: row.plateforme_cible, date: row.date_publication, status: row.status }}
+                            onChanged={onChanged}
+                        />
                     )}
                     {isVideo && row.status === 'READY' && row.project_id && (
                         <Link to={`/projects/${row.project_id}/publication`} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold text-primary hover:bg-brand-50">
@@ -150,7 +159,25 @@ const MonitorRow = ({ row, batchId, onPlay, onRetried }: { row: PipelineRowStatu
 
 const PipelineMonitor = ({ batchId }: { batchId: string }) => {
     const { rows, error, refresh } = useBatchRows(batchId);
+    const notify = useToast();
     const [playing, setPlaying] = useState<PipelineRowStatus | null>(null);
+    const [confirming, setConfirming] = useState(false);
+    const [cancelling, setCancelling] = useState(false);
+    const planned = rows?.filter(({ status }) => status === 'SCHEDULED').length ?? 0;
+
+    const handleCancelAll = async () => {
+        setCancelling(true);
+        try {
+            const cancelled = await cancelCampaign(batchId);
+            notify(cancelled > 1 ? `${cancelled} envois annulés.` : cancelled ? 'Envoi annulé.' : 'Il n’y avait plus rien à annuler.');
+            refresh();
+        } catch (failure) {
+            notify(errorMessage(failure, 'Les envois n’ont pas pu être annulés.'), 'error');
+        } finally {
+            setCancelling(false);
+            setConfirming(false);
+        }
+    };
 
     const summary = useMemo(() => {
         const count = (test: (status: string, step: string | null) => boolean) => rows?.filter(({ status, current_step: step }) => test(status, step)).length ?? 0;
@@ -162,6 +189,7 @@ const PipelineMonitor = ({ batchId }: { batchId: string }) => {
             [count((status) => status === 'READY'), 'prêt'],
             [count((status) => status === 'PUBLISHED'), 'publié'],
             [count((status) => status === 'FAILED'), 'en échec'],
+            [count((status) => status === 'CANCELLED'), 'annulé'],
         ];
         return parts
             .filter(([total]) => total > 0)
@@ -176,7 +204,10 @@ const PipelineMonitor = ({ batchId }: { batchId: string }) => {
                     {rows ? `${rows.length} contenu${rows.length > 1 ? 's' : ''}` : 'Contenus'}
                     {summary && <span className="ml-2 text-sm font-normal text-gray-500">{summary}</span>}
                 </h2>
-                <Button size="sm" variant="ghost" onClick={refresh}><RefreshCw className="h-4 w-4" aria-hidden="true" /> Actualiser</Button>
+                <div className="flex flex-wrap justify-end gap-1">
+                    {planned > 0 && <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}><CalendarX className="h-4 w-4" aria-hidden="true" /> Annuler les envois</Button>}
+                    <Button size="sm" variant="ghost" onClick={refresh}><RefreshCw className="h-4 w-4" aria-hidden="true" /> Actualiser</Button>
+                </div>
             </div>
             {error && <Notice tone="danger" className="m-5">{error}</Notice>}
             {!rows && !error && (
@@ -185,8 +216,19 @@ const PipelineMonitor = ({ batchId }: { batchId: string }) => {
             {rows?.length === 0 && <p className="py-16 text-center text-sm text-gray-500">Ce lot ne contient aucun contenu.</p>}
             {Boolean(rows?.length) && (
                 <ul className="divide-y divide-gray-200">
-                    {rows?.map((row) => <MonitorRow key={row.row_id} row={row} batchId={batchId} onPlay={() => setPlaying(row)} onRetried={refresh} />)}
+                    {rows?.map((row) => <MonitorRow key={row.row_id} row={row} batchId={batchId} onPlay={() => setPlaying(row)} onChanged={refresh} />)}
                 </ul>
+            )}
+            {confirming && (
+                <ConfirmDialog
+                    title={planned > 1 ? `Annuler les ${planned} envois programmés ?` : 'Annuler l’envoi programmé ?'}
+                    description="Rien ne partira sur vos réseaux. Les contenus déjà fabriqués sont conservés, et vous pourrez les reprogrammer un par un."
+                    confirmLabel="Annuler les envois"
+                    cancelLabel="Garder"
+                    loading={cancelling}
+                    onConfirm={() => void handleCancelAll()}
+                    onClose={() => setConfirming(false)}
+                />
             )}
             {playing && (
                 <VideoPlayer

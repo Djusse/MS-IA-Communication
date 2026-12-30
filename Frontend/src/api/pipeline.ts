@@ -83,6 +83,31 @@ export interface ExcelSkippedRow {
   [key: string]: unknown;
 }
 
+/** Écriture corrigée d'office : « 60s » lu comme 60 secondes. */
+export interface ImportFix {
+  column: string;
+  before: string;
+  after: string;
+  rows: number[];
+}
+
+/** Valeur à choisir par l'utilisateur, pour une ou plusieurs lignes. */
+export interface ImportIssue {
+  column: string;
+  kind: 'select' | 'number' | 'text' | 'datetime' | 'time';
+  value: string;
+  message: string;
+  options: string[];
+  suggestion: string | null;
+  /** Sans réponse, ces lignes sont ignorées. */
+  blocking: boolean;
+  rows: number[];
+  label: string | null;
+}
+
+/** Réponses données : numéro de ligne, puis colonne. */
+export type ImportCorrections = Record<number, Record<string, string>>;
+
 export interface ExcelValidationResponse {
   valid: boolean;
   total_rows: number;
@@ -91,6 +116,8 @@ export interface ExcelValidationResponse {
   skipped_rows: ExcelSkippedRow[];
   errors: string[];
   warnings: string[];
+  fixes: ImportFix[];
+  issues: ImportIssue[];
 }
 
 export interface PipelineReviewRow {
@@ -145,10 +172,10 @@ export const runPipeline = async (file: File, force = false): Promise<RunBatchRe
 };
 
 /** Préparer un batch : génération textuelle uniquement, sans vidéo ni publication. */
-export const preparePipeline = async (file: File, force = false): Promise<RunBatchResponse> => {
+export const preparePipeline = async (file: File, corrections: ImportCorrections = {}): Promise<RunBatchResponse> => {
   const form = new FormData();
   form.append('file', file);
-  if (force) form.append('force', 'true');
+  form.append('corrections', JSON.stringify(corrections));
   const response = await api.post('/v1/pipeline/prepare', form, { headers: { 'Content-Type': 'multipart/form-data' } });
   return response.data;
 };
@@ -170,12 +197,12 @@ export const confirmPipelineReview = async (batchId: string): Promise<void> => {
 };
 
 /** Valider un fichier Excel sans créer de batch ni lancer de génération. */
-export const validateExcel = async (file: File, signal?: AbortSignal): Promise<ExcelValidationResponse> => {
+export const validateExcel = async (file: File, corrections: ImportCorrections = {}): Promise<ExcelValidationResponse> => {
   const form = new FormData();
   form.append('file', file);
+  form.append('corrections', JSON.stringify(corrections));
   const response = await api.post('/v1/pipeline/validate', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    signal,
   });
   return response.data;
 };

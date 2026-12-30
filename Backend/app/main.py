@@ -14,7 +14,7 @@ from app.crud.project import get_project
 from app.models.project import Project
 from app.models.video_version import VideoVersion
 from app.schemas.video_version import VideoVersionCreate, VideoVersionResponse
-from app.api.v1.endpoints import auth, projects, users, source_documents, generation_params, script_versions, publications, workflow, monitor, project_actions, scripts, external_services, social, zernio, branding, batch, google_sheets, linkedin, pipeline, prompt_templates, video_settings
+from app.api.v1.endpoints import auth, projects, users, source_documents, generation_params, script_versions, publications, workflow, monitor, project_actions, scripts, external_services, social, zernio, branding, batch, google_sheets, linkedin, pipeline, prompt_templates, video_settings, schedule
 from fastapi.responses import JSONResponse, StreamingResponse
 from app.models.enums import VideoStatus
 from app.core.exceptions import AppError
@@ -173,6 +173,7 @@ app.include_router(pipeline.router, prefix="/v1/pipeline", tags=["pipeline"])
 app.include_router(pipeline.router, prefix="/api/v1/pipeline", tags=["pipeline"])
 app.include_router(prompt_templates.router, prefix="/prompt-templates", tags=["prompt-templates"])
 app.include_router(video_settings.router, prefix="/video-settings", tags=["video-settings"])
+app.include_router(schedule.router, prefix="/schedule", tags=["schedule"])
 
 @app.exception_handler(AppError)
 async def app_error_handler(request, exc: AppError):

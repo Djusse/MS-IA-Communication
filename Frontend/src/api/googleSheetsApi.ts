@@ -20,7 +20,7 @@
  */
 
 import api from './axios';
-import type { ExcelSkippedRow } from './pipeline';
+import type { ExcelSkippedRow, ImportCorrections, ImportFix, ImportIssue } from './pipeline';
 
 // ========================================
 // INTERFACES TYPESCRIPT GOOGLE SHEETS
@@ -59,6 +59,8 @@ export interface GoogleSheetsResult {
     warnings: string[];             // Warnings globaux
     errors?: string[];               // Raisons d'un refus de toute la feuille
     skipped_rows?: ExcelSkippedRow[]; // Lignes écartées et raison
+    fixes: ImportFix[];              // Écritures corrigées d'office
+    issues: ImportIssue[];           // Valeurs à choisir
   };
   error?: string;                    // Message d'erreur si échec
 }
@@ -193,16 +195,16 @@ export const googleSheetsApi = {
    * Valide un spreadsheet sans créer de batch ni démarrer la génération.
    * @param spreadsheetId - ID du spreadsheet source
    * @param rangeName - Plage à valider (défaut: 'A:AF')
-   * @param selectedRows - Lignes à valider (optionnel)
+   * @param corrections - Valeurs choisies pour les lignes à corriger
    */
   validateSpreadsheetData: async (
     spreadsheetId: string,
     rangeName: string = 'A:AF',
-    selectedRows: number[] | null = null
+    corrections: ImportCorrections = {}
   ): Promise<GoogleSheetsResult> => {
     const response = await api.post(`/v1/google-sheets/spreadsheet/${spreadsheetId}/validate`, {
       range_name: rangeName,
-      selected_rows: selectedRows,
+      corrections,
     });
     return response.data;
   },
@@ -212,16 +214,19 @@ export const googleSheetsApi = {
    * @param spreadsheetId - ID du spreadsheet à traiter
    * @param rangeName - Plage de données à traiter (défaut: 'A:AF')
    * @param selectedRows - Lignes spécifiques à traiter (optionnel)
+   * @param corrections - Valeurs choisies pour les lignes à corriger
    * @returns Promise<{ success: boolean; jobs: any[]; total: number; errors: string[] }> - Résultats du traitement
    */
   processSpreadsheetData: async (
     spreadsheetId: string,
     rangeName: string = 'A:AF',
-    selectedRows: number[] | null = null
+    selectedRows: number[] | null = null,
+    corrections: ImportCorrections = {}
   ): Promise<{ success: boolean; batch_id?: string; total: number; errors: string[] }> => {
     const response = await api.post(`/v1/google-sheets/spreadsheet/${spreadsheetId}/process`, {
       range_name: rangeName,
-      selected_rows: selectedRows
+      selected_rows: selectedRows,
+      corrections,
     });
     return response.data;
   },

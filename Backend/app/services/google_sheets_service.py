@@ -22,6 +22,7 @@ from app.core.config import settings
 from app.models.social_oauth import SocialOAuthConnection, SocialPost
 from app.models.video_version import VideoVersion
 from app.models.enums import VideoStatus
+from app.services.excel_corrections import Corrections
 from app.services.excel_importer import ExcelImporter, ExcelRowV2
 from app.services.pipeline_publication_service import pipeline_publication_service
 
@@ -39,6 +40,9 @@ class GoogleSheetsParseResult:
     valid_rows: int = 0
     sheet_name: str = ""
     spreadsheet_id: str = ""
+    # Écritures corrigées d'office, et questions à poser (voir ``excel_corrections``).
+    fixes: List[dict] = field(default_factory=list)
+    issues: List[dict] = field(default_factory=list)
 
     @property
     def rows(self) -> List[ExcelRowV2]:
@@ -173,7 +177,7 @@ class GoogleSheetsService:
             return None
 
     
-    async def get_spreadsheet_data(self, service: Any, spreadsheet_id: str, range_name: str = 'A:Z') -> GoogleSheetsParseResult:
+    async def get_spreadsheet_data(self, service: Any, spreadsheet_id: str, range_name: str = 'A:Z', corrections: Optional[Corrections] = None) -> GoogleSheetsParseResult:
         """
         Récupère et analyse les données d'une feuille Google Sheets
         
@@ -209,7 +213,7 @@ class GoogleSheetsService:
                 )
             
             # Analyser les données
-            return self._parse_sheets_data(rows, spreadsheet_id, range_name)
+            return self._parse_sheets_data(rows, spreadsheet_id, range_name, corrections)
             
         except HttpError as e:
             # Si token expiré, tenter un refresh "réactif" via google-auth puis retry 1 fois.
@@ -232,7 +236,7 @@ class GoogleSheetsService:
                                 excel_rows=[], errors=["Aucune donnée trouvée dans la feuille"],
                                 sheet_name="", spreadsheet_id=spreadsheet_id,
                             )
-                        return self._parse_sheets_data(rows, spreadsheet_id, range_name)
+                        return self._parse_sheets_data(rows, spreadsheet_id, range_name, corrections)
             except Exception as refresh_err:
                 logger.error(f"❌ Refresh réactif Google Sheets échoué: {refresh_err}")
 
@@ -264,6 +268,7 @@ class GoogleSheetsService:
         rows: List[List[Any]],
         spreadsheet_id: str,
         range_name: str,
+        corrections: Optional[Corrections] = None,
     ) -> GoogleSheetsParseResult:
         """Analyse les données Google Sheets via ExcelImporter (Document 0)."""
         sheet_name = range_name.split("!")[0] if "!" in range_name else ""
@@ -277,7 +282,7 @@ class GoogleSheetsService:
             )
 
         importer = ExcelImporter()
-        result = importer.parse_sheet_rows(rows)
+        result = importer.parse_sheet_rows(rows, corrections)
 
         if result.errors:
             return GoogleSheetsParseResult(
@@ -302,7 +307,8 @@ class GoogleSheetsService:
             return GoogleSheetsParseResult(
                 excel_rows=[],
                 skipped_rows=result.skipped_rows,
-                errors=[
+                # Des valeurs à choisir ne sont pas une erreur de lecture.
+                errors=[] if result.issues else [
                     "Aucune ligne valide trouvée. "
                     "Le Google Sheet doit utiliser le même format que l'Excel Pipeline V2 (Document 0)."
                 ],
@@ -310,6 +316,8 @@ class GoogleSheetsService:
                 total_rows=total_rows,
                 sheet_name=sheet_name,
                 spreadsheet_id=spreadsheet_id,
+                fixes=result.fixes,
+                issues=result.issues,
             )
 
         logger.info(
@@ -328,6 +336,8 @@ class GoogleSheetsService:
             valid_rows=len(result.valid_rows),
             sheet_name=sheet_name,
             spreadsheet_id=spreadsheet_id,
+            fixes=result.fixes,
+            issues=result.issues,
         )
 
     async def process_video_lifecycle(self, db: Session, user_id: str) -> Dict[str, Any]:
@@ -358,6 +368,7 @@ class GoogleSheetsService:
             # NB: scheduled_at est stocké en base en UTC "naïf" (sans tzinfo)
             from app.services.social_publishing import social_publishing_manager
             from app.services.oauth_service import oauth_manager
+            from app.services.publication_schedule import claim_due_post
             
             from app.models.auto_publish_config import AutoPublishConfig
             from app.services.storage_service import storage_service
@@ -381,6 +392,8 @@ class GoogleSheetsService:
             
             for post in ready_posts:
                 try:
+                    if not claim_due_post(db, post, datetime.utcnow()):
+                        continue
                     if auto_config.publication_mode != "REAL_ALLOWED" or not auto_config.real_publication_confirmed:
                         post.status = "simulated"
                         post.error_message = "Simulation automatique : aucun appel externe effectué."

@@ -3,8 +3,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { googleSheetsApi, type GoogleConnection, type GoogleSheetsResult } from '../api/googleSheetsApi';
+import type { ImportCorrections } from '../api/pipeline';
 import Button from '../components/Button';
 import BatchFlow from '../components/pipeline/BatchFlow';
+import ImportReview, { ImportFixes } from '../components/pipeline/ImportReview';
 import AutoPublishPanel from '../components/sheets/AutoPublishPanel';
 import { SkippedRows } from '../components/pipeline/ExcelValidationPreview';
 import { ConfirmDialog } from '../components/ui/Modal';
@@ -30,6 +32,8 @@ const GoogleSheetsPage = () => {
     const [link, setLink] = useState(() => localStorage.getItem(STORAGE_KEY) ?? '');
     const [range, setRange] = useState(DEFAULT_RANGE);
     const [data, setData] = useState<SheetData | null>(null);
+    const [corrections, setCorrections] = useState<ImportCorrections>({});
+    const [reviewed, setReviewed] = useState(false);
     const [selected, setSelected] = useState<number[]>([]);
     const [busy, setBusy] = useState<'connect' | 'read' | 'start' | 'disconnect' | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -74,20 +78,24 @@ const GoogleSheetsPage = () => {
         await loadConnection();
     }, 'Google n’a pas pu être connecté.');
 
+    const readSheet = (answers: ImportCorrections) => run('read', async () => {
+        const result = await googleSheetsApi.validateSpreadsheetData(spreadsheetId, range.trim() || DEFAULT_RANGE, answers);
+        const reasons = result.data?.errors ?? [];
+        if (!result.data || reasons.length > 0) throw new Error(reasons.join(' ') || result.error || 'La feuille n’a pas pu être lue.');
+        localStorage.setItem(STORAGE_KEY, spreadsheetId);
+        setCorrections(answers);
+        setReviewed(false);
+        setData(result.data);
+        setSelected(result.data.rows.map(({ row_number: number }) => number));
+    }, 'La feuille n’a pas pu être lue.');
+
     const handleRead = (event: FormEvent) => {
         event.preventDefault();
-        void run('read', async () => {
-            const result = await googleSheetsApi.validateSpreadsheetData(spreadsheetId, range.trim() || DEFAULT_RANGE);
-            const reasons = result.data?.errors ?? [];
-            if (!result.data || reasons.length > 0) throw new Error(reasons.join(' ') || result.error || 'La feuille n’a pas pu être lue.');
-            localStorage.setItem(STORAGE_KEY, spreadsheetId);
-            setData(result.data);
-            setSelected(result.data.rows.map(({ row_number: number }) => number));
-        }, 'La feuille n’a pas pu être lue.');
+        void readSheet({});
     };
 
     const handleStart = () => run('start', async () => {
-        const response = await googleSheetsApi.processSpreadsheetData(spreadsheetId, range.trim() || DEFAULT_RANGE, selected);
+        const response = await googleSheetsApi.processSpreadsheetData(spreadsheetId, range.trim() || DEFAULT_RANGE, selected, corrections);
         if (!response.batch_id) throw new Error(response.errors?.[0] ?? 'Aucune ligne à traiter.');
         setSearchParams({ batch: response.batch_id });
     }, 'La préparation n’a pas pu démarrer.');
@@ -110,6 +118,7 @@ const GoogleSheetsPage = () => {
     }
 
     const isConnected = Boolean(connection?.is_active);
+    const pending = !reviewed && Boolean(data?.issues.length);
     return (
         <div className="mx-auto max-w-5xl">
             <PageHeader
@@ -150,15 +159,26 @@ const GoogleSheetsPage = () => {
                     </form>
                 )}
 
-                {data && (
+                {data && pending && (
+                    <ImportReview
+                        issues={data.issues}
+                        corrections={corrections}
+                        validRows={data.valid_rows}
+                        busy={busy === 'read'}
+                        onApply={(answers) => void readSheet(answers)}
+                        onSkip={() => setReviewed(true)}
+                    />
+                )}
+                {data && <ImportFixes fixes={data.fixes} />}
+                {data && data.rows.length > 0 && (
                     <section className="panel">
                         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 py-4 sm:px-6">
                             <h2 className="font-semibold text-gray-900">{data.valid_rows > 1 ? `${data.valid_rows} lignes prêtes` : `${data.valid_rows} ligne prête`} sur {data.total_rows}</h2>
-                            <Button onClick={() => void handleStart()} disabled={!selected.length} loading={busy === 'start'} loadingText="Démarrage…">
+                            {!pending && <Button onClick={() => void handleStart()} disabled={!selected.length} loading={busy === 'start'} loadingText="Démarrage…">
                                 Rédiger {selected.length} texte{selected.length > 1 ? 's' : ''} <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                            </Button>
+                            </Button>}
                         </div>
-                        {Boolean(data.skipped_rows?.length) && <SkippedRows rows={data.skipped_rows ?? []} className="m-5" />}
+                        {!pending && Boolean(data.skipped_rows?.length) && <SkippedRows rows={data.skipped_rows ?? []} className="m-5" />}
                         {data.warnings.length > 0 && <Notice tone="warning" className="m-5">{data.warnings.map((warning) => <p key={warning}>{warning}</p>)}</Notice>}
                         <div className="max-h-[30rem] overflow-auto">
                             <table className="w-full text-sm">

@@ -3,16 +3,17 @@ import { ExternalLink, Send } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { getProjectPosts } from '../api/publications';
 import HistoryPage from '../components/project/HistoryPage';
+import ScheduleButton from '../components/schedule/ScheduleButton';
 import PostResults from '../components/publications/PostResults';
 import { postStatus } from '../components/project/Publication/utils/postStatus';
 import { PlatformIcon, platformLabel } from '../components/ui/PlatformIcon';
 import { StatusPill } from '../components/ui/StatusPill';
 import { useProjectHistory } from '../hooks/useProjectHistory';
-import { formatDateTime } from '../utils/date';
+import { formatDateTime, parseServerDate, toInputDate } from '../utils/date';
 
 const PublicationHistory = () => {
     const { projectId = '' } = useParams<{ projectId: string }>();
-    const { items, projectName, error } = useProjectHistory(projectId, getProjectPosts);
+    const { items, projectName, error, reload } = useProjectHistory(projectId, getProjectPosts);
 
     return (
         <HistoryPage
@@ -33,6 +34,15 @@ const PublicationHistory = () => {
                                 <p className="text-sm text-gray-500">{formatDateTime(post.published_at || post.scheduled_at || post.created_at)}</p>
                             </div>
                             <StatusPill tone={tone}>{label}</StatusPill>
+                            {post.scheduled_at && (post.status === 'pending' || post.status === 'cancelled') && (
+                                <ScheduleButton
+                                    item={{
+                                        id: post.id, kind: 'post', title: post.title || projectName || 'Vidéo', platform: post.platform,
+                                        date: toInputDate(parseServerDate(post.scheduled_at)), status: post.status === 'pending' ? 'SCHEDULED' : 'CANCELLED',
+                                    }}
+                                    onChanged={() => void reload()}
+                                />
+                            )}
                             {post.post_url?.startsWith('https://') && (
                                 <a href={post.post_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">
                                     Voir en ligne <ExternalLink className="h-4 w-4" aria-hidden="true" />
