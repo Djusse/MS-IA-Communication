@@ -35,6 +35,7 @@ import AppLayout from './components/layout/AppLayout';
 // Import des pages principales
 import Dashboard from './pages/Dashboard';
 import VideoMonitor from './pages/VideoMonitor';
+import CalendarPage from './pages/CalendarPage';
 import Settings from './pages/Settings';
 import SocialMedia from './pages/SocialMedia';
 import CreateProjectPage from './pages/CreateProjectPage';
@@ -109,6 +110,7 @@ function App() {
                 {/* Tableau de bord et pages principales */}
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/video-monitor" element={<VideoMonitor />} />
+                <Route path="/calendar" element={<CalendarPage />} />
                 <Route path="/social" element={<SocialMedia />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/templates" element={<TemplatesPage />} />

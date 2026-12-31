@@ -21,3 +21,9 @@ export const formatDateTime = (value: string | null | undefined, locale = 'fr-FR
 /** Date prévue dans un classeur ou une feuille : c'est déjà l'heure locale, affichée telle qu'elle est écrite. */
 export const formatPlannedDate = (value: string | null | undefined, locale = 'fr-FR'): string =>
     (value ? format(new Date(value), locale) : '');
+
+/** Date et heure locales au format des champs du navigateur : « 2027-01-15T09:30 ». */
+export const toInputDate = (date: Date): string => {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};

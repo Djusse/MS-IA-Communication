@@ -2,11 +2,12 @@
 import { useRef, useState, type DragEvent } from 'react';
 import { ArrowRight, Download, FileSpreadsheet, Loader2, Upload } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
-import { preparePipeline, validateExcel, type ExcelValidationResponse } from '../api/pipeline';
+import { preparePipeline, validateExcel, type ExcelValidationResponse, type ImportCorrections } from '../api/pipeline';
 import Button from '../components/Button';
 import BatchFlow from '../components/pipeline/BatchFlow';
 import { downloadExcelTemplate } from '../components/pipeline/excelTemplate';
 import ExcelValidationPreview from '../components/pipeline/ExcelValidationPreview';
+import ImportReview from '../components/pipeline/ImportReview';
 import { Notice } from '../components/ui/Notice';
 import { PageHeader } from '../components/ui/PageHeader';
 import { useToast } from '../components/ui/toastContext';
@@ -19,6 +20,8 @@ const PipelineUploadPage = () => {
     const batchId = searchParams.get('batch');
     const [file, setFile] = useState<File | null>(null);
     const [result, setResult] = useState<ExcelValidationResponse | null>(null);
+    const [corrections, setCorrections] = useState<ImportCorrections>({});
+    const [reviewed, setReviewed] = useState(false);
     const [checking, setChecking] = useState(false);
     const [starting, setStarting] = useState(false);
     const [dragging, setDragging] = useState(false);
@@ -30,6 +33,8 @@ const PipelineUploadPage = () => {
         if (!next) return;
         const check = ++latestCheck.current;
         setResult(null);
+        setCorrections({});
+        setReviewed(false);
         setError(null);
         if (!/\.xlsx$/i.test(next.name)) {
             setFile(null);
@@ -48,6 +53,23 @@ const PipelineUploadPage = () => {
         }
     };
 
+    const handleCorrections = async (next: ImportCorrections) => {
+        if (!file) return;
+        const check = ++latestCheck.current;
+        setChecking(true);
+        setError(null);
+        try {
+            const outcome = await validateExcel(file, next);
+            if (check !== latestCheck.current) return;
+            setCorrections(next);
+            setResult(outcome);
+        } catch (failure) {
+            if (check === latestCheck.current) setError(errorMessage(failure, 'Vos choix n’ont pas pu être appliqués.'));
+        } finally {
+            if (check === latestCheck.current) setChecking(false);
+        }
+    };
+
     const handleDrop = (event: DragEvent) => {
         event.preventDefault();
         setDragging(false);
@@ -59,7 +81,7 @@ const PipelineUploadPage = () => {
         setStarting(true);
         setError(null);
         try {
-            const { batch_id: id } = await preparePipeline(file);
+            const { batch_id: id } = await preparePipeline(file, corrections);
             setSearchParams({ batch: id });
         } catch (failure) {
             setError(errorMessage(failure, 'La préparation n’a pas pu démarrer.'));
@@ -96,11 +118,21 @@ const PipelineUploadPage = () => {
                         <span className="mt-1 text-sm text-gray-500">{file ? 'Cliquez pour en choisir un autre' : 'ou cliquez pour le choisir. Format .xlsx, première feuille uniquement.'}</span>
                     </button>
                     {error && <Notice tone="danger">{error}</Notice>}
-                    {checking && <p className="flex items-center justify-center gap-2 text-sm text-gray-500" role="status"><Loader2 className="h-4 w-4 animate-spin" /> Contrôle du fichier</p>}
+                    {checking && !result && <p className="flex items-center justify-center gap-2 text-sm text-gray-500" role="status"><Loader2 className="h-4 w-4 animate-spin" /> Contrôle du fichier</p>}
                     {result && (
                         <>
-                            <ExcelValidationPreview result={result} />
-                            {result.valid && (
+                            {!reviewed && result.issues.length > 0 && (
+                                <ImportReview
+                                    issues={result.issues}
+                                    corrections={corrections}
+                                    validRows={result.valid_rows}
+                                    busy={checking}
+                                    onApply={(next) => void handleCorrections(next)}
+                                    onSkip={() => setReviewed(true)}
+                                />
+                            )}
+                            <ExcelValidationPreview result={reviewed ? { ...result, issues: [] } : result} />
+                            {result.valid && (reviewed || result.issues.length === 0) && (
                                 <div className="flex justify-end">
                                     <Button size="lg" onClick={() => void handleStart()} loading={starting} loadingText="Démarrage…">
                                         Rédiger {result.valid_rows > 1 ? `les ${result.valid_rows} textes` : 'le texte'} <ArrowRight className="h-4 w-4" aria-hidden="true" />

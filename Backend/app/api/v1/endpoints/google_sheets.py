@@ -9,6 +9,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from app.services.google_sheets_service import google_sheets_service, GoogleSheetsParseResult
+from app.services.excel_corrections import Corrections
 from app.services.excel_importer import excel_row_to_preview, rows_to_xlsx_bytes
 from app.services.pipeline_orchestrator import PipelineOrchestrator
 from app.services.oauth_service import OAuthService
@@ -25,6 +26,7 @@ router = APIRouter()
 class SpreadsheetRequest(BaseModel):
     range_name: Optional[str] = "A:AF"
     selected_rows: Optional[List[int]] = None
+    corrections: Corrections = {}
 
 
 class BatchProcessResponse(BaseModel):
@@ -51,6 +53,8 @@ def _compliance_data(result: GoogleSheetsParseResult) -> dict:
         "skipped_rows": result.skipped_rows,
         "errors": result.errors,
         "warnings": warnings,
+        "fixes": result.fixes,
+        "issues": result.issues,
     }
 
 
@@ -344,7 +348,7 @@ async def validate_spreadsheet_data(
     try:
         service = await _get_google_service(current_user, oauth_service, db)
         result = await google_sheets_service.get_spreadsheet_data(
-            service, spreadsheet_id, request.range_name or "A:AF"
+            service, spreadsheet_id, request.range_name or "A:AF", request.corrections
         )
         if request.selected_rows:
             selected = set(request.selected_rows)
@@ -375,6 +379,7 @@ async def process_spreadsheet_data(
             service,
             spreadsheet_id,
             request.range_name or "A:AF",
+            request.corrections,
         )
         if result.errors:
             raise HTTPException(

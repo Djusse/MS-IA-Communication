@@ -83,7 +83,14 @@ def delete_project(db: Session, project_id: str, user_id: str) -> Optional[Proje
         )
 
         # Les lignes de fabrication gardent leur historique, sans le projet.
-        from app.models.pipeline import PipelineRow
+        from app.models.pipeline import PipelineRow, PipelineStatus
+        # Un projet supprimé ne doit plus rien publier.
+        db.query(PipelineRow).filter(
+            PipelineRow.project_id == project_id, PipelineRow.status == PipelineStatus.SCHEDULED
+        ).update(
+            {PipelineRow.status: PipelineStatus.PUBLISHED, PipelineRow.current_step: PipelineRow.STEP_CANCELLED},
+            synchronize_session=False,
+        )
         db.query(PipelineRow).filter(PipelineRow.project_id == project_id).update(
             {PipelineRow.project_id: None}, synchronize_session=False
         )

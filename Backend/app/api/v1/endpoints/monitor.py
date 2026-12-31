@@ -183,7 +183,12 @@ def _pipeline_monitor_item(
         project_name=project_name,
         project_type=project_type,
         version=1,
-        status="READY" if row.is_waiting_for_date else _pipeline_monitor_status(row.status),
+        status=(
+            "READY" if row.is_waiting_for_date
+            # Annulé avant sa fabrication : il n'y a rien à regarder.
+            else "CANCELLED" if pipeline_status == "CANCELLED" and not (is_message or row.video_url)
+            else _pipeline_monitor_status(row.status)
+        ),
         content_type="message_linkedin" if is_message else "video",
         publication_type=row.type_publication,
         platform=row.plateforme_cible,

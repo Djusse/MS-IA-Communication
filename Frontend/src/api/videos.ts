@@ -36,7 +36,7 @@ export const getLegacyVideoStreamProxyUrl = (videoId: number | string): string =
 // INTERFACES TYPESCRIPT VIDEOS
 // ========================================
 
-export type VideoStatus = 'PENDING' | 'GENERATING' | 'PROCESSING' | 'READY' | 'FAILED';
+export type VideoStatus = 'PENDING' | 'GENERATING' | 'PROCESSING' | 'READY' | 'FAILED' | 'CANCELLED';
 export type MonitorContentType = 'video' | 'message_linkedin';
 export type PublicationStatus = 'NOT_PUBLISHED' | 'SCHEDULED' | 'PUBLISHING' | 'PUBLISHED' | 'FAILED';
 

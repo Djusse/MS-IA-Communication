@@ -3,6 +3,7 @@ import type { ExcelSkippedRow, ExcelValidationResponse } from '../../api/pipelin
 import { formatPlannedDate } from '../../utils/date';
 import { Notice } from '../ui/Notice';
 import { PlatformIcon, platformLabel } from '../ui/PlatformIcon';
+import { ImportFixes } from './ImportReview';
 
 const PREVIEW_ROWS = 10;
 
@@ -22,7 +23,9 @@ const ExcelValidationPreview = ({ result }: { result: ExcelValidationResponse })
                 {result.errors.map((error) => <p key={error}>{error}</p>)}
             </Notice>
         )}
-        {result.skipped_rows.length > 0 && (
+        <ImportFixes fixes={result.fixes} />
+        {/* Tant qu'il reste des choix à faire, ils disent déjà quelles lignes sont en attente. */}
+        {result.issues.length === 0 && result.skipped_rows.length > 0 && (
             <SkippedRows rows={result.skipped_rows} />
         )}
         {result.warnings.length > 0 && (

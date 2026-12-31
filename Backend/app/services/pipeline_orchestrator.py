@@ -30,6 +30,7 @@ from sqlalchemy import and_, or_
 
 from app.core.config import settings
 from app.models.pipeline import PipelineBatch, PipelineRow, PipelineStatus
+from app.services.excel_corrections import Corrections
 from app.services.excel_importer import ExcelImporter, ExcelRowV2, serialize_excel_row
 from app.services.llm_json import loads_llm_structured, looks_like_structured_payload
 from app.services.video_script import (
@@ -467,9 +468,10 @@ class PipelineOrchestrator:
         publication_mode: str = "SIMULATION",
         real_publication_confirmed: bool = False,
         source: str = "google_sheets_review",
+        corrections: Optional[Corrections] = None,
     ) -> str:
         """Crée un batch en revue et génère uniquement les contenus textuels."""
-        result = self._excel_importer.parse(file_bytes, filename)
+        result = self._excel_importer.parse(file_bytes, filename, corrections)
         if result.errors or not result.valid_rows:
             raise ValueError(f"Erreurs lors de l'import du fichier Excel : {result.errors or ['Aucune ligne valide']}")
 
@@ -1158,6 +1160,8 @@ class PipelineOrchestrator:
                 db.commit()
                 self._finalize_batch(db, row.batch_id, row.batch.total_rows)
                 continue
+            if row.date_publication > app_now():
+                continue  # Déplacée pendant l'envoi des lignes précédentes.
             await self._resume_planned_row(row, db)
         return len(due_rows)
 
@@ -1166,10 +1170,24 @@ class PipelineOrchestrator:
         from app.services.excel_importer import deserialize_excel_row
 
         row_id, batch_id = pipeline_row.id, pipeline_row.batch_id
+        # Réservée d'un seul geste : l'utilisateur peut l'annuler ou la déplacer au même moment.
+        claimed = db.query(PipelineRow).filter(
+            PipelineRow.id == row_id,
+            PipelineRow.status == PipelineStatus.SCHEDULED,
+            PipelineRow.date_publication == pipeline_row.date_publication,
+        ).update(
+            {PipelineRow.status: PipelineStatus.PENDING, PipelineRow.current_step: "pending"},
+            synchronize_session=False,
+        )
+        db.commit()
+        db.refresh(pipeline_row)
+        if not claimed:
+            return
         try:
             if not pipeline_row.excel_snapshot:
                 raise ValueError("Données Excel manquantes pour la ligne planifiée.")
             excel_row = deserialize_excel_row(pipeline_row.excel_snapshot)
+            excel_row.date_publication = pipeline_row.date_publication
         except Exception as exc:  # noqa: BLE001
             logger.exception("Ligne planifiée illisible — row_id=%s", row_id)
             # Écrit sans intermédiaire : un échec d'écriture doit arrêter la boucle appelante.
@@ -1178,9 +1196,6 @@ class PipelineOrchestrator:
             pipeline_row.error_message = f"Données Excel invalides : {exc}"
             db.commit()
         else:
-            pipeline_row.status = PipelineStatus.PENDING
-            pipeline_row.current_step = "pending"
-            db.commit()
             logger.info("Reprise d'une ligne planifiée — row_id=%s id_video=%r", row_id, excel_row.id_video)
             await self._process_row(
                 row=excel_row, batch_id=batch_id, db=db, semaphore=asyncio.Semaphore(1),
